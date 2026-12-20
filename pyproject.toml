@@ -59,4 +59,5 @@ disallow_untyped_defs = true
 [tool.pytest.ini_options]
 testpaths = ["apps/api/tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 addopts = ["-v", "--strict-markers"]

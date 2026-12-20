@@ -6,11 +6,11 @@ The HTTP 200 OK status code used as the success indicator.
 """
 from __future__ import annotations
 
-HTTP_OK = 200
-
 from fastapi.testclient import TestClient
 
 from salesagent.main import app
+
+HTTP_OK = 200
 
 
 class TestHealthEndpoint:

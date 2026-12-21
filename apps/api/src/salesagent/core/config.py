@@ -2,6 +2,15 @@
 
 All configuration comes from environment variables (or .env file).
 No secrets are hardcoded - see .env.example for required variables.
+
+Deployment modes:
+  local   : SQLite (aiosqlite), in-process cache/queue, SQLite FTS5 vector,
+            app-layer tenant filter.
+  docker  : Postgres + Redis from docker-compose, pgvector vector store,
+            Postgres row-level security via SET app.tenant_id.
+  cloud   : managed Postgres/Redis via env vars; secrets only from env
+            or secret manager; production logging; refuses SQLite and refuses
+            to start if required secrets are missing.
 """
 
 from __future__ import annotations
@@ -44,8 +53,16 @@ class Settings(BaseSettings):
         default="http://localhost:4318", alias="OTEL_EXPORTER_OTLP_ENDPOINT"
     )
 
+    # Deployment mode
+    deploy_mode: str = Field(
+        default="local",
+        alias="DEPLOY_MODE",
+        pattern="^(local|docker|cloud)$",
+    )
     # Security
-    secret_key: str = Field(default="change-me-in-production", alias="SECRET_KEY")
+    secret_key: str = Field(
+        default="change-me-in-production", alias="SECRET_KEY"
+    )
     algorithm: str = Field(default="HS256", alias="ALGORITHM")
     access_token_expire_minutes: int = Field(default=30, alias="ACCESS_TOKEN_EXPIRE_MINUTES")
 

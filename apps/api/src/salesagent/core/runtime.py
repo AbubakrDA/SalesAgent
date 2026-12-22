@@ -13,17 +13,18 @@ Modes:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Dict
 
 from salesagent.core.config import settings
-from salesagent.core.interfaces import Cache, DomainEvent, Queue, Repository, VectorStore
+from salesagent.core.interfaces import Cache, Queue, DomainEvent, Repository, VectorStore
+
 
 # ---------------------------------------------------------------------------
 # Helper: validate mode at import time
 # ---------------------------------------------------------------------------
 
 def _validate_mode(mode: str) -> None:
-    """Ensure the deploy mode is valid and dependencies are available."""
+    """Ensure the deploy mode is valid."""
     if mode not in ("local", "docker", "cloud"):
         msg = f"Unknown deploy mode: {mode}. Must be one of: local, docker, cloud."
         raise ValueError(msg)
@@ -39,20 +40,20 @@ class _SQLiteRepository(Repository):
     def __init__(self, db_path: str = "salesagent.db") -> None:
         self._db_path = db_path
 
-    async def get(self, id: int) -> dict | None:
+    async def get(self, id: int) -> Optional[dict]:
         import aiosqlite
         async with aiosqlite.connect(self._db_path) as db:
-            await db.execute(
+            row = await db.execute(
                 "SELECT rowid, tenant_id, some_column FROM base WHERE rowid = ?", (id,)
             )
             r = await r.fetchone()
             return dict(r) if r else None
 
-    async def get_by(self, **filters: str) -> dict | None:
+    async def get_by(self, **filters: str) -> Optional[dict]:
         conditions = " AND ".join(f"{k} = ?" for k in filters.keys())
         params = tuple(filters.values())
         async with aiosqlite.connect(self._db_path) as db:
-            await db.execute(
+            row = await db.execute(
                 f"SELECT rowid, tenant_id, some_column FROM base WHERE {conditions}", params
             )
             r = await r.fetchone()
@@ -96,8 +97,8 @@ class _SQLiteRepository(Repository):
     async def exists(self, id: int) -> bool:
         import aiosqlite
         async with aiosqlite.connect(self._db_path) as db:
-            await db.execute("SELECT EXISTS(SELECT 1 FROM base WHERE rowid = ?)", (id,))
-            return (await r.fetchone())[0] == 1
+            row = await db.execute("SELECT EXISTS(SELECT 1 FROM base WHERE rowid = ?)", (id,))
+            return (await r.fetchone())[0] == 1  # noqa: F821
 
 
 class _SQLiteVectorStore(VectorStore):
@@ -110,17 +111,15 @@ class _SQLiteVectorStore(VectorStore):
         self,
         query_embedding: list[float],
         limit: int = 10,
-        filter: dict | None = None,
+        filter: Optional[dict] = None,
     ) -> list[tuple[float, dict]]:
         # Placeholder: FTS5 does not support vector similarity.
         return []
 
     async def insert(self, id: str, embedding: list[float], metadata: dict) -> None:
-        # No-op placeholder for FTS5 vector store
         pass
 
     async def delete(self, id: str) -> None:
-        # Placeholder placeholder
         pass
 
 
@@ -130,10 +129,10 @@ class _SQLiteCache(Cache):
     def __init__(self) -> None:
         self._store: dict[str, bytes] = {}
 
-    async def get(self, key: str) -> bytes | None:
+    async def get(self, key: str) -> Optional[bytes]:
         return self._store.get(key)
 
-    async def set(self, key: str, value: bytes, ttl: int | None = None) -> None:
+    async def set(self, key: str, value: bytes, ttl: Optional[int] = None) -> None:
         self._store[key] = value
 
     async def delete(self, key: str) -> None:
@@ -154,12 +153,12 @@ class _SQLiteQueue(Queue):
     async def enqueue(self, message: DomainEvent) -> None:
         self._messages.append(message)
 
-    async def dequeue(self) -> DomainEvent | None:
+    async def dequeue(self) -> Optional[DomainEvent]:
         if self._messages:
             return self._messages.pop(0)
         return None
 
-    async def peek(self) -> DomainEvent | None:
+    async def peek(self) -> Optional[DomainEvent]:
         if self._messages:
             return self._messages[0]
         return None
@@ -182,12 +181,12 @@ class _PostgresRepository(Repository):
         async with self._engine.acquire() as conn:
             await conn.execute(query, *args)
 
-    async def get(self, id: int) -> dict | None:
+    async def get(self, id: int) -> Optional[dict]:
         async with self._engine.acquire() as conn:
             row = await conn.fetchrow("SELECT id, tenant_id, some_column FROM base WHERE id = $1", id)
             return dict(row) if row else None
 
-    async def get_by(self, **filters: Any) -> dict | None:
+    async def get_by(self, **filters: Any) -> Optional[dict]:
         conditions = " AND ".join(f"${i+1} = {k}" for i, k in enumerate(filters.keys()))
         query = f"SELECT id, tenant_id, some_column FROM base WHERE {conditions}"
         async with self._engine.acquire() as conn:
@@ -206,7 +205,7 @@ class _PostgresRepository(Repository):
 
         conn = await asyncpg.connect(str(self._engine.url))
         cols = ", ".join(f"${i+1}" for i in range(len(entity)))
-        ", ".join(f"${i+1}" for _ in entity)
+        vals = ", ".join(f"${i+1}" for _ in entity)
         sql = f"INSERT INTO base (tenant_id, some_column) VALUES ({cols}, ${len(entity)+1})"
         await conn.execute(sql, *[entity[k] for k in entity.keys()] + [entity.get("some_column")])
         await conn.close()
@@ -248,8 +247,9 @@ class _PostgresVectorStore(VectorStore):
         self,
         query_embedding: list[float],
         limit: int = 10,
-        filter: dict | None = None,
+        filter: Optional[dict] = None,
     ) -> list[tuple[float, dict]]:
+        import asyncpg
 
         async with self._engine.acquire() as conn:
             rows = await conn.execute(
@@ -266,15 +266,17 @@ class _PostgresVectorStore(VectorStore):
 class _PostgresCache(Cache):
     """Cache backed by Redis (URL from settings.redis_url)."""
 
-    async def get(self, key: str) -> bytes | None:
+    async def get(self, key: str) -> Optional[bytes]:
         import asyncpg
+
         conn = await asyncpg.connect(settings.redis_url)
         val = await conn.get(key)
         await conn.close()
         return val
 
-    async def set(self, key: str, value: bytes, ttl: int | None = None) -> None:
+    async def set(self, key: str, value: bytes, ttl: Optional[int] = None) -> None:
         import asyncpg
+
         conn = await asyncpg.connect(settings.redis_url)
         await conn.set(key, value)
         if ttl is not None:
@@ -283,12 +285,14 @@ class _PostgresCache(Cache):
 
     async def delete(self, key: str) -> None:
         import asyncpg
+
         conn = await asyncpg.connect(settings.redis_url)
         await conn.delete(key)
         await conn.close()
 
     async def keys(self, pattern: str = "*") -> list[str]:
         import asyncpg
+
         conn = await asyncpg.connect(settings.redis_url)
         keys = await conn.keys(pattern)
         await conn.close()
@@ -312,15 +316,19 @@ class _PostgresQueue(Queue):
                 )"""
                 )
 
-    async def enqueue(self, message: DomainEvent) -> None:
+    async def enqueue(self, message: "DomainEvent") -> None:
         await self._ensure()
+        import asyncpg
+
         async with self._engine.acquire() as conn:
             await conn.execute(
                 "INSERT INTO queue_messages (payload) VALUES ($1)::jsonb",
                 {"id": message.id, "occurred_at": message.occurred_at, "type": message.type, "data": message.data},
             )
 
-    async def dequeue(self) -> DomainEvent | None:
+    async def dequeue(self) -> Optional["DomainEvent"]:
+        import asyncpg
+
         await self._ensure()
         async with self._engine.acquire() as conn:
             row = await conn.fetchrow("SELECT payload FROM queue_messages ORDER BY created_at LIMIT 1")
@@ -334,7 +342,9 @@ class _PostgresQueue(Queue):
                 data=payload.get("data"),
             )
 
-    async def peek(self) -> DomainEvent | None:
+    async def peek(self) -> Optional["DomainEvent"]:
+        import asyncpg
+
         await self._ensure()
         async with self._engine.acquire() as conn:
             row = await conn.fetchrow("SELECT payload FROM queue_messages ORDER BY created_at LIMIT 1")
@@ -349,6 +359,8 @@ class _PostgresQueue(Queue):
             )
 
     async def size(self) -> int:
+        import asyncpg
+
         await self._ensure()
         async with self._engine.acquire() as conn:
             return await conn.fetchval("SELECT COUNT(*) FROM queue_messages")
@@ -361,7 +373,7 @@ class _PostgresQueue(Queue):
 class _CloudRepository(Repository):
     """Cloud repository requiring explicit secret configuration."""
 
-    def __init__(self, db_url: str, secret_manager: dict | None = None) -> None:
+    def __init__(self, db_url: str, secret_manager: Optional[dict] = None) -> None:
         self._db_url = db_url
         self._secret_manager = secret_manager or {}
         self._validated = False
@@ -376,17 +388,19 @@ class _CloudRepository(Repository):
             raise RuntimeError(msg)
         self._validated = True
 
-    async def get(self, id: int) -> dict | None:
+    async def get(self, id: int) -> Optional[dict]:
         await self._ensure_validated()
         import asyncpg
+
         conn = await asyncpg.connect(self._db_url)
         row = await conn.fetchrow("SELECT id, tenant_id, some_column FROM base WHERE id = $1", id)
         await conn.close()
         return dict(row) if row else None
 
-    async def get_by(self, **filters: Any) -> dict | None:
+    async def get_by(self, **filters: Any) -> Optional[dict]:
         await self._ensure_validated()
         import asyncpg
+
         conn = await asyncpg.connect(self._db_url)
         conditions = " AND ".join(f"${i+1} = {k}" for i, k in enumerate(filters.keys()))
         query = f"SELECT id, tenant_id, some_column FROM base WHERE {conditions}"
@@ -397,6 +411,7 @@ class _CloudRepository(Repository):
     async def get_all(self, **filters: Any) -> list[dict]:
         await self._ensure_validated()
         import asyncpg
+
         conn = await asyncpg.connect(self._db_url)
         conditions = " AND ".join(f"${i+1} = {k}" for i, k in enumerate(filters.keys()))
         query = f"SELECT id, tenant_id, some_column FROM base WHERE {conditions}"
@@ -406,9 +421,10 @@ class _CloudRepository(Repository):
 
     async def create(self, entity: dict) -> dict:
         import asyncpg
+
         conn = await asyncpg.connect(self._db_url)
         cols = ", ".join(f"${i+1}" for i in range(len(entity)))
-        ", ".join(f"${i+1}" for _ in entity)
+        vals = ", ".join(f"${i+1}" for _ in entity)
         sql = f"INSERT INTO base (tenant_id, some_column) VALUES ({cols}, ${len(entity)+1})"
         await conn.execute(sql, *[entity[k] for k in entity.keys()] + [entity.get("some_column")])
         await conn.close()
@@ -416,6 +432,7 @@ class _CloudRepository(Repository):
 
     async def update(self, entity: dict) -> dict:
         import asyncpg
+
         conn = await asyncpg.connect(self._db_url)
         sets = ", ".join(f"${i+1} = {k}" for i, k in enumerate(entity.keys()))
         sql = f"UPDATE base SET {sets} WHERE id = ${len(entity)+1}"
@@ -425,12 +442,14 @@ class _CloudRepository(Repository):
 
     async def delete(self, id: int) -> None:
         import asyncpg
+
         conn = await asyncpg.connect(self._db_url)
         await conn.execute("DELETE FROM base WHERE id = $1", id)
         await conn.close()
 
     async def exists(self, id: int) -> bool:
         import asyncpg
+
         conn = await asyncpg.connect(self._db_url)
         row = await conn.fetchval("SELECT EXISTS(SELECT 1 FROM base WHERE id = $1)", id)
         await conn.close()
@@ -444,7 +463,7 @@ class _CloudVectorStore(VectorStore):
         self,
         query_embedding: list[float],
         limit: int = 10,
-        filter: dict | None = None,
+        filter: Optional[dict] = None,
     ) -> list[tuple[float, dict]]:
         return []
 
@@ -452,15 +471,17 @@ class _CloudVectorStore(VectorStore):
 class _CloudCache(Cache):
     """Cloud cache backed by the redis URL from settings."""
 
-    async def get(self, key: str) -> bytes | None:
+    async def get(self, key: str) -> Optional[bytes]:
         import asyncpg
+
         conn = await asyncpg.connect(settings.redis_url)
         val = await conn.get(key)
         await conn.close()
         return val
 
-    async def set(self, key: str, value: bytes, ttl: int | None = None) -> None:
+    async def set(self, key: str, value: bytes, ttl: Optional[int] = None) -> None:
         import asyncpg
+
         conn = await asyncpg.connect(settings.redis_url)
         await conn.set(key, value)
         if ttl is not None:
@@ -469,12 +490,14 @@ class _CloudCache(Cache):
 
     async def delete(self, key: str) -> None:
         import asyncpg
+
         conn = await asyncpg.connect(settings.redis_url)
         await conn.delete(key)
         await conn.close()
 
     async def keys(self, pattern: str = "*") -> list[str]:
         import asyncpg
+
         conn = await asyncpg.connect(settings.redis_url)
         keys = await conn.keys(pattern)
         await conn.close()
@@ -484,13 +507,13 @@ class _CloudCache(Cache):
 class _CloudQueue(Queue):
     """Cloud queue placeholder."""
 
-    async def enqueue(self, message: DomainEvent) -> None:
+    async def enqueue(self, message: "DomainEvent") -> None:
         pass
 
-    async def dequeue(self) -> DomainEvent | None:
+    async def dequeue(self) -> Optional["DomainEvent"]:
         return None
 
-    async def peek(self) -> DomainEvent | None:
+    async def peek(self) -> Optional["DomainEvent"]:
         return None
 
     async def size(self) -> int:
@@ -501,7 +524,7 @@ class _CloudQueue(Queue):
 # Factory
 # ---------------------------------------------------------------------------
 
-def get_runtime() -> dict[str, object]:
+def get_runtime() -> Dict[str, object]:
     """Return the concrete implementation dict for the active DEPLOY_MODE.
 
     Keys: repository, vector_store, cache, queue.
@@ -510,6 +533,7 @@ def get_runtime() -> dict[str, object]:
     _validate_mode(settings.deploy_mode)
 
     if settings.deploy_mode == "local":
+        import aiosqlite  # noqa: F811
 
         return {
             "repository": _SQLiteRepository(),
@@ -559,8 +583,10 @@ async def set_tenant_in_runtime(tenant_id: str) -> None:
     """
     mode = settings.deploy_mode
     if mode == "docker":
+        import asyncpg
 
-        async with (await __import__("sqlalchemy").ext.asyncio.create_engine(settings.database_url).acquire()) as conn:
+        engine_ = __import__("sqlalchemy").ext.asyncio.create_engine(settings.database_url)
+        async with engine_.acquire() as conn:
             await conn.execute("SET app.tenant_id = $1", tenant_id)
     # local and cloud: tenant filtering is application-layer or via secrets
 

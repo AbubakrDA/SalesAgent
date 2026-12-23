@@ -7,8 +7,8 @@ Per AGENTS.md: tenant_id on every row, enforced in the data layer, tested.
 from __future__ import annotations
 
 from sqlalchemy import select, text, Column, Integer, String
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine, AsyncSession, sessionmaker
-from sqlalchemy.orm import Mapped, mapped_column, declarative_base
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine, AsyncSession
+from sqlalchemy.orm import sessionmaker, Mapped, mapped_column, declarative_base
 from sqlalchemy.pool import StaticPool
 from salesagent.core.db import async_session_maker
 from salesagent.core.tenancy import (
@@ -112,8 +112,7 @@ class Widget(TenantMixin, Base):
     id = Column(Integer, primary_key=True)
     name = Column(String, nullable=False)
 
-    # tenancy mixin adds tenant_id column; map it properly
-    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    # tenancy mixin adds tenant_id column; rely on mixin's column, no need to redeclare
 
 
 # -----------------------------------------------------------------
@@ -130,6 +129,14 @@ class TestTenantIsolationRawSQL:
                 ),
                 {"tenant_id": "tenant-B", "name": "b-data"},
             )
+            # Verify the row was inserted
+            async with async_session() as conn:
+                result = await conn.execute(
+                    text("SELECT COUNT(*) FROM widget WHERE tenant_id = :tenant_id AND name = :name"),
+                    {"tenant_id": "tenant-B", "name": "b-data"},
+                )
+                count = result.scalar()
+                assert count == 1, "Row for tenant-B should be inserted"
 
         # Switch to tenant-A context and query via raw SQL with tenant filter
         set_tenant_context("tenant-A")
@@ -169,6 +176,14 @@ class TestTenantIsolationRawSQL:
                 ),
                 {"tenant_id": "tenant-B", "name": "b-data"},
             )
+            # Verify the row was inserted
+            async with async_session() as conn:
+                result = await conn.execute(
+                    text("SELECT COUNT(*) FROM widget WHERE tenant_id = :tenant_id AND name = :name"),
+                    {"tenant_id": "tenant-B", "name": "b-data"},
+                )
+                count = result.scalar()
+                assert count == 1, "Row for tenant-B should be inserted"
 
         # Query as tenant-B with tenant filter
         set_tenant_context("tenant-B")

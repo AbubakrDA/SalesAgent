@@ -13,9 +13,9 @@ from sqlalchemy.ext.asyncio import (
 )
 from salesagent.core.config import settings
 
-# Create the engine using the current settings
+# Create the engine using the effective settings URL
 engine = create_async_engine(
-    settings.database_url,
+    settings.effective_database_url,
     pool_size=settings.database_pool_size,
     max_overflow=settings.database_max_overflow,
     echo=settings.app_debug,

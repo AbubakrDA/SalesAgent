@@ -41,17 +41,11 @@ class Settings(BaseSettings):
     )
  
     # Database
-    # Local development uses SQLite; production (docker/cloud) uses Postgres.
-    if deploy_mode == "local":
-        database_url: str = Field(
-            default="sqlite+aiosqlite:///.salesagent.db",
-            alias="DATABASE_URL",
-        )
-    else:
-        database_url: str = Field(
-            default="postgresql+asyncpg://salesagent:salesagent@localhost:5432/salesagent",
-            alias="DATABASE_URL",
-        )
+    # Default to Postgres; local mode will override via effective_database_url
+    database_url: str = Field(
+        default="postgresql+asyncpg://salesagent:salesagent@localhost:5432/salesagent",
+        alias="DATABASE_URL",
+    )
     database_pool_size: int = Field(default=10, alias="DATABASE_POOL_SIZE")
     database_max_overflow: int = Field(default=20, alias="DATABASE_MAX_OVERFLOW")
  
@@ -70,6 +64,14 @@ class Settings(BaseSettings):
         alias="DEPLOY_MODE",
         pattern="^(local|docker|cloud)$",
     )
+ 
+    # Effective database URL based on deployment mode
+    @property
+    def effective_database_url(self) -> str:
+        if self.deploy_mode == "local":
+            return "sqlite+aiosqlite:///.salesagent.db"
+        return self.database_url
+ 
     # Security
     secret_key: str = Field(
         default="change-me-in-production", alias="SECRET_KEY"

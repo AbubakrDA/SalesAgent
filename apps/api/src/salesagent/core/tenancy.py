@@ -1,66 +1,50 @@
-"""Tenancy layer: tenant_id enforcement on every database row.
- 
-Provides:
-- TenantMixin: SQLAlchemy declarative base mixin that adds tenant_id
-  to every table and filters queries by tenant context.
-- TenantContext: request-scoped tenant identifier.
-- set_tenant_context / get_tenant_context: context variable accessors.
- 
+"""Tenancy base: tenant context and a declarative Base with tenant_id on every table.
+
 Per AGENTS.md: tenant_id on every row, enforced in the data layer, tested.
-   
+"""
+
 from __future__ import annotations
- 
+
 import contextvars
 import uuid
- 
-from sqlalchemy.orm import DeclarativeBase, declared_attr, Mapped
- 
+
+from sqlalchemy import String
+from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column
+
 _tenant_context: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "tenant_id", default=None
 )
- 
- 
+
+
 def set_tenant_context(tenant_id: str | None) -> None:
-    """Set the current tenant context for the requesting thread/task."""
     _tenant_context.set(tenant_id)
- 
- 
+
+
 def get_tenant_context() -> str | None:
-    """Get the current tenant context."""
     return _tenant_context.get()
- 
- 
+
+
 def clear_tenant_context() -> None:
-    """Clear the tenant context (used at end of request)."""
     _tenant_context.set(None)
- 
- 
-class TenantMixin:
-    """Mixin that adds tenant filtering.
- 
-    Every table that uses this mixin gets:
-    - An event listener that auto-filters SELECT queries by the current
-      tenant context, preventing cross-tenant data leakage.
-    """
- 
- 
-class Base(DeclarativeBase):
-    """Declarative base with tenant_id on every table."""
- 
-    @declared_attr
-    def tenant_id(self) -> Mapped[str]:  # type: ignore[no-any-return]
-        from sqlalchemy import String
-        from sqlalchemy.orm import mapped_column
- 
-        return mapped_column(String(36), nullable=False, index=True)
- 
- 
+
+
 def parse_tenant_id(value: str | None) -> str | None:
-    """Parse and validate a tenant_id string as UUID."""
+    """Return the canonical UUID string, or None if invalid."""
     if value is None:
         return None
     try:
-        uuid.UUID(value)
+        return str(uuid.UUID(str(value)))
     except (ValueError, AttributeError):
         return None
-    return value
+
+
+class TenantMixin:
+    """Marker mixin for models that are tenant scoped (Base already adds tenant_id)."""
+
+
+class Base(DeclarativeBase):
+    """Declarative base: every table gets a non-null, indexed tenant_id."""
+
+    @declared_attr
+    def tenant_id(cls) -> Mapped[str]:  # noqa: N805
+        return mapped_column(String(36), nullable=False, index=True)

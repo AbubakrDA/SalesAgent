@@ -25,8 +25,11 @@ from salesagent.core.tenancy import (
 # -----------------------------------------------------------------
 # Fixture: per-test in-memory SQLite engine with tenant tables
 # -----------------------------------------------------------------
+from salesagent.core.tenant_isolation import install_tenant_isolation
+
 @pytest_asyncio.fixture
 async def engine() -> tuple[AsyncEngine, AsyncSession]:
+    install_tenant_isolation()
     # Use in-memory SQLite with StaticPool to allow multiple connections
     test_engine = create_async_engine(
         "sqlite+aiosqlite:///:memory:",

@@ -190,7 +190,7 @@ class _SQLiteVectorStore(VectorStore):
     async def _ensure_fts_table(self) -> None:
         """Create the FTS5 virtual table if it does not exist (DDL only)."""
         async with self._session_factory() as session:
-            conn = session.connection()
+            conn = await session.connection()
             await conn.exec_driver_sql(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS fts_documents "
                 "USING fts5(content, tenant_id UNINDEXED, doc_id UNINDEXED, "

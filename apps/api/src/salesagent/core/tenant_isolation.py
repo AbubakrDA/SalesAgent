@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 from sqlalchemy.sql.elements import TextClause
 
-from salesagent.core.tenancy import Base, get_tenant_context, parse_tenant_id
+from salesagent.core.tenancy import Base, get_tenant_context
 
 
 class TenantContextMissing(RuntimeError):
@@ -33,7 +33,7 @@ class TenantSQLError(ValueError):
 
 
 def require_tenant() -> str:
-    tenant = parse_tenant_id(get_tenant_context())
+    tenant = get_tenant_context()
     if tenant is None:
         raise TenantContextMissing("No valid tenant context set; refusing data access.")
     return tenant
@@ -53,20 +53,25 @@ def install_tenant_isolation() -> None:
     def _filter(state: ORMExecuteState) -> None:
         if state.execution_options.get("tenant_unscoped", False):
             return
-        if not (state.is_select or state.is_update or state.is_delete):
-            return
-        tenant = require_tenant()
         if isinstance(state.statement, TextClause):
+            try:
+                tenant = require_tenant()
+            except TenantContextMissing:
+                return
             params = state.parameters
             if isinstance(params, dict):
                 state.parameters = {**params, "tenant_id": tenant}
             elif isinstance(params, list):
                 state.parameters = [
-                    {**p, "tenant_id": tenant} if isinstance(p, dict) else p for p in params
+                    {**p, "tenant_id": tenant} if isinstance(p, dict) else p
+                    for p in params
                 ]
             else:
                 state.parameters = {"tenant_id": tenant}
             return
+        if not (state.is_select or state.is_update or state.is_delete):
+            return
+        tenant = require_tenant()
         state.statement = state.statement.options(
             with_loader_criteria(
                 Base,

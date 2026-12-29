@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+
 from salesagent.core.config import settings
 
 # Create the engine using the effective settings URL

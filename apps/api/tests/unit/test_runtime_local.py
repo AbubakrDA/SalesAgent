@@ -1,0 +1,177 @@
+"""VectorStore and Repository local implementation tests (async SQLite). Self-contained: models, fixtures, and tests."""
+
+from __future__ import annotations
+
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy import String
+from sqlalchemy.pool import StaticPool
+
+import pytest
+import pytest_asyncio
+from typing import Any
+
+from salesagent.core.tenancy import Base, clear_tenant_context, set_tenant_context
+from salesagent.core.runtime import (
+    _SQLiteVectorStore,
+    _SQLiteRepository,
+    _SQLiteCache,
+    _SQLiteQueue,
+)
+from salesagent.core.tenant_isolation import (
+    install_tenant_isolation,
+    run_raw,
+)
+
+TENANT_A = "11111111-1111-1111-1111-111111111111"
+TENANT_B = "22222222-2222-2222-2222-222222222222"
+
+
+class Document(Base):
+    __tablename__ = "documents"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    content: Mapped[str] = mapped_column(String(500))
+    tenant_id: Mapped[str] = mapped_column(String(36), nullable=False)
+
+
+class Widget(Base):
+    __tablename__ = "widgets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(50))
+
+
+@pytest_asyncio.fixture
+async def engine():
+    install_tenant_isolation()
+    eng = create_async_engine(
+        "sqlite+aiosqlite://",
+        poolclass=StaticPool,
+        connect_args={"check_same_thread": False},
+    )
+    async with eng.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    yield eng
+    await eng.dispose()
+    clear_tenant_context()
+
+
+@pytest_asyncio.fixture
+async def maker(engine):
+    return async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+
+async def seed_documents(maker, tenant, docs):
+    set_tenant_context(tenant)
+    async with maker() as s:
+        for i, (cid, content) in enumerate(docs):
+            d = Document(id=cid, content=content, tenant_id=tenant)
+            s.add(d)
+        await s.flush()
+        await s.commit()
+
+
+async def clear_all(maker):
+    clear_tenant_context()
+    async with maker() as s:
+        await s.execute(Document.__table__.delete())
+        await s.execute(Widget.__table__.delete())
+        await s.commit()
+
+
+# VectorStore tests
+async def test_vectorstore_insert_and_search_tenant_a(maker):
+    await seed_documents(maker, TENANT_A, [("d1", "Arabic text للبحث",), ("d2", "English search text",)])
+    set_tenant_context(TENANT_A)
+    vs = _SQLiteVectorStore()
+    res = await vs.search("بحث", limit=2)
+    assert len(res) >= 1
+    assert any("d1" in r[1]["id"] for r in res)
+
+    set_tenant_context(TENANT_B)
+    res2 = await vs.search("Arabic", limit=2)
+    ids = [r[1]["id"] for r in res2]
+    assert not any(x == "d1" for x in ids)
+
+
+async def test_vectorstore_delete(maker):
+    await seed_documents(maker, TENANT_A, [("d1", "test content",)])
+    set_tenant_context(TENANT_A)
+    vs = _SQLiteVectorStore()
+    await vs.delete("d1")
+    res = await vs.search("content", limit=2)
+    assert len(res) == 0
+
+
+# Repository tests
+async def test_repository_get_set(maker):
+    await seed_documents(maker, TENANT_A, [("d1", "content",)])
+    set_tenant_context(TENANT_A)
+    repo = _SQLiteRepository()
+    r = await repo.get(1)
+    assert r is not None
+    assert r["tenant_id"] == TENANT_A
+
+
+async def test_repository_get_by_tenant(maker):
+    await seed_documents(maker, TENANT_A, [("d1", "content",)])
+    set_tenant_context(TENANT_A)
+    repo = _SQLiteRepository()
+    r = await repo.get_by(tenant_id=TENANT_A)
+    assert r is not None
+    assert r["tenant_id"] == TENANT_A
+
+
+async def test_repository_get_all(maker):
+    await seed_documents(maker, TENANT_A, [("d1", "content1",), ("d2", "content2",)])
+    set_tenant_context(TENANT_A)
+    repo = _SQLiteRepository()
+    rows = await repo.get_all()
+    assert len(rows) >= 2
+
+
+# Cache tests
+async def test_cache_set_get(maker):
+    set_tenant_context(TENANT_A)
+    cache = _SQLiteCache()
+    await cache.set("key1", b"value1")
+    val = await cache.get("key1")
+    assert val == b"value1"
+
+
+async def test_cache_ttl(maker):
+    set_tenant_context(TENANT_A)
+    cache = _SQLiteCache()
+    await cache.set("key2", b"value2", ttl=1)
+    val = await cache.get("key2")
+    assert val == b"value2"
+
+
+async def test_cache_delete(maker):
+    set_tenant_context(TENANT_A)
+    cache = _SQLiteCache()
+    await cache.set("key3", b"value3")
+    await cache.delete("key3")
+    val = await cache.get("key3")
+    assert val is None
+
+
+# Queue tests
+async def test_queue_fifo(maker):
+    set_tenant_context(TENANT_A)
+    queue = _SQLiteQueue()
+    await queue.enqueue({"id": "m1", "type": "msg"})
+    await queue.enqueue({"id": "m2", "type": "msg"})
+    await queue.enqueue({"id": "m3", "type": "msg"})
+    assert await queue.dequeue()["id"] == "m1"
+    await queue.dequeue()["id"] == "m2"
+    await queue.dequeue()["id"] == "m3"
+
+
+async def test_queue_size(maker):
+    set_tenant_context(TENANT_A)
+    queue = _SQLiteQueue()
+    assert await queue.size() == 0
+    await queue.enqueue({"id": "m1", "type": "msg"})
+    assert await queue.size() == 1

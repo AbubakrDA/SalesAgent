@@ -6,11 +6,12 @@ Per AGENTS.md: tenant_id on every row, enforced in the data layer, tested.
 """
 from __future__ import annotations
 
-from sqlalchemy import select, text, Column, Integer, String
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine, AsyncSession
-from sqlalchemy.orm import sessionmaker, Mapped, mapped_column, declarative_base
+import pytest_asyncio
+from sqlalchemy import Column, Integer, String, select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-from salesagent.core.db import async_session_maker
+
 from salesagent.core.tenancy import (
     Base,
     TenantMixin,
@@ -19,17 +20,13 @@ from salesagent.core.tenancy import (
     parse_tenant_id,
     set_tenant_context,
 )
-import pytest
-import asyncio
-import pytest_asyncio
-from typing import Tuple
 
 
 # -----------------------------------------------------------------
 # Fixture: per-test in-memory SQLite engine with tenant tables
 # -----------------------------------------------------------------
 @pytest_asyncio.fixture
-async def engine() -> Tuple[AsyncEngine, AsyncSession]:
+async def engine() -> tuple[AsyncEngine, AsyncSession]:
     # Use in-memory SQLite with StaticPool to allow multiple connections
     test_engine = create_async_engine(
         "sqlite+aiosqlite:///:memory:",

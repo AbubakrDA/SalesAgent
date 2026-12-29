@@ -126,6 +126,7 @@ class TestTenantIsolationRawSQL:
                 ),
                 {"tenant_id": "tenant-B", "name": "b-data"},
             )
+            await conn.commit()
             # Verify the row was inserted
             async with async_session() as conn:
                 result = await conn.execute(
@@ -173,6 +174,7 @@ class TestTenantIsolationRawSQL:
                 ),
                 {"tenant_id": "tenant-B", "name": "b-data"},
             )
+            await conn.commit()
             # Verify the row was inserted
             async with async_session() as conn:
                 result = await conn.execute(
@@ -215,6 +217,7 @@ class TestTenantIsolationJoin:
                 ),
                 {"tenant_id": "tenant-B", "name": "b-data"},
             )
+            await conn.commit()
 
         # Query with tenant filter
         set_tenant_context("tenant-A")

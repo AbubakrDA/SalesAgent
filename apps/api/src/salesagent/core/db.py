@@ -6,7 +6,6 @@ TenantMixin in tenancy.py.
 """
 from __future__ import annotations
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -36,10 +35,8 @@ def get_session() -> AsyncSession:
 async def create_fts_table() -> None:
     """Create the FTS5 virtual table if it does not exist (DDL only)."""
     async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "CREATE VIRTUAL TABLE IF NOT EXISTS fts_documents "
-                "USING fts5(content, tenant_id UNINDEXED, doc_id UNINDEXED, "
-                "tokenize='unicode61 remove_diacritics 2')"
-            )
+        await conn.exec_driver_sql(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS fts_documents "
+            "USING fts5(content, tenant_id UNINDEXED, doc_id UNINDEXED, "
+            "tokenize='unicode61 remove_diacritics 2')"
         )

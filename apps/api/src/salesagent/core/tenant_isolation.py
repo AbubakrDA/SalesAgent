@@ -15,6 +15,7 @@ from sqlalchemy import event, text
 from sqlalchemy.engine import Result
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
+from sqlalchemy.sql.elements import TextClause
 
 from salesagent.core.tenancy import Base, get_tenant_context, parse_tenant_id
 
@@ -55,6 +56,17 @@ def install_tenant_isolation() -> None:
         if not (state.is_select or state.is_update or state.is_delete):
             return
         tenant = require_tenant()
+        if isinstance(state.statement, TextClause):
+            params = state.parameters
+            if isinstance(params, dict):
+                state.parameters = {**params, "tenant_id": tenant}
+            elif isinstance(params, list):
+                state.parameters = [
+                    {**p, "tenant_id": tenant} if isinstance(p, dict) else p for p in params
+                ]
+            else:
+                state.parameters = {"tenant_id": tenant}
+            return
         state.statement = state.statement.options(
             with_loader_criteria(
                 Base,

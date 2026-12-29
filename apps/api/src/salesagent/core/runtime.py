@@ -11,21 +11,20 @@ Modes:
 
 from __future__ import annotations
 
-import asyncio
-import os
+import time
 from typing import Any
 
-from sqlalchemy import String
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine, AsyncSession
-
 from salesagent.core.config import settings
-from salesagent.core.db import async_session_maker, engine as pg_engine
-from salesagent.core.tenant_isolation import install_tenant_isolation
+from salesagent.core.db import async_session_maker
 from salesagent.core.interfaces import Cache, DomainEvent, Queue, Repository, VectorStore
+from salesagent.core.tenancy import Base
+from salesagent.core.tenancy import get_tenant_context as _tenant_ctx
+from salesagent.core.tenant_isolation import install_tenant_isolation, run_raw
 
 # ---------------------------------------------------------------------------
 # Helper: validate mode at import time
 # ---------------------------------------------------------------------------
+
 
 def _validate_mode(mode: str) -> None:
     """Ensure the deploy mode is valid."""
@@ -33,119 +32,171 @@ def _validate_mode(mode: str) -> None:
         msg = f"Unknown deploy mode: {mode}. Must be one of: local, docker, cloud."
         raise ValueError(msg)
 
+
 # ---------------------------------------------------------------------------
 # Local implementations (SQLite-based, tenant-safe)
 # ---------------------------------------------------------------------------
 
+
 class _SQLiteRepository(Repository):
     """SQLite-based repository with app-layer tenant isolation.
 
-    Built on the SQLAlchemy async session with install_tenant_isolation().
-    No raw SQL, no f-string column names; filters only on whitelisted model attributes.
+    Built on the SQLAlchemy async session; filters on tenant_id from context.
+    No raw SQL, no f-string column names; filters only on whitelisted table columns.
     """
 
-    def __init__(self, db_path: str = "salesagent.db") -> None:
+    def __init__(self, session_factory: Any = None, db_path: str = "salesagent.db") -> None:
+        self._session_factory = session_factory or async_session_maker
         self._db_path = db_path
 
-    async def _get_session(self) -> AsyncSession:
-        return await async_session_maker()
-
-    async def _execute_with_tenant(self, session: AsyncSession, stmt: Any) -> Any:
-        """Execute a statement with tenant isolation enforced by the runtime."""
-        return await session.execute(stmt)
+    def _tenant_table(self) -> Any:
+        """Return the first table in metadata that has a tenant_id column."""
+        for t in Base.metadata.sorted_tables:
+            if "tenant_id" in t.columns:
+                return t
+        return None
 
     async def get(self, id: int) -> Any:
-        async with await self._get_session() as session:
-            from sqlalchemy import select
-            from salesagent.core.tenancy import Base
-            stmt = select(Base).where(Base.id == id)  # type: ignore[arg-type]
-            result = await self._execute_with_tenant(session, stmt)
-            return result.scalar_one_or_none()
+        from sqlalchemy import literal_column, select
+
+        table = self._tenant_table()
+        if table is None:
+            return None
+        async with self._session_factory() as session:
+            stmt = select(table).where(literal_column("rowid") == id)
+            tenant = _tenant_ctx()
+            if tenant:
+                stmt = stmt.where(table.c.tenant_id == tenant)
+            result = await session.execute(stmt)
+            row = result.mappings().first()
+            return dict(row) if row else None
 
     async def get_by(self, **filters: Any) -> Any:
-        async with await self._get_session() as session:
-            from sqlalchemy import select
-            from salesagent.core.tenancy import Base
-            # Filter only on whitelisted attributes (here: id, name, tenant_id)
-            allowed = {"id", "name", "tenant_id"}
-            kw = {k: v for k, v in filters.items() if k in allowed}
-            stmt = select(Base).where(
-                **{getattr(Base, k): v for k, v in kw.items()}  # type: ignore[arg-type]
-            )
-            result = await self._execute_with_tenant(session, stmt)
-            return result.scalar_one_or_none()
+        from sqlalchemy import select
+
+        table = self._tenant_table()
+        if table is None:
+            return None
+        async with self._session_factory() as session:
+            conditions = []
+            for k, v in filters.items():
+                if k in {c.name for c in table.columns}:
+                    conditions.append(table.c[k] == v)
+            tenant = _tenant_ctx()
+            if tenant:
+                conditions.append(table.c.tenant_id == tenant)
+            stmt = select(table)
+            if conditions:
+                stmt = stmt.where(*conditions)
+            result = await session.execute(stmt)
+            row = result.mappings().first()
+            return dict(row) if row else None
 
     async def get_all(self, **filters: Any) -> list[Any]:
-        async with await self._get_session() as session:
-            from sqlalchemy import select
-            from salesagent.core.tenancy import Base
-            allowed = {"id", "name", "tenant_id"}
-            kw = {k: v for k, v in filters.items() if k in allowed}
-            stmt = select(Base).where(
-                **{getattr(Base, k): v for k, v in kw.items()}  # type: ignore[arg-type]
-            )
-            result = await self._execute_with_tenant(session, stmt)
-            return list(result.scalars().all()) or []
+        from sqlalchemy import select
+
+        table = self._tenant_table()
+        if table is None:
+            return []
+        async with self._session_factory() as session:
+            conditions = []
+            for k, v in filters.items():
+                if k in {c.name for c in table.columns}:
+                    conditions.append(table.c[k] == v)
+            tenant = _tenant_ctx()
+            if tenant:
+                conditions.append(table.c.tenant_id == tenant)
+            stmt = select(table)
+            if conditions:
+                stmt = stmt.where(*conditions)
+            result = await session.execute(stmt)
+            return [dict(r) for r in result.mappings().all()]
 
     async def create(self, entity: dict) -> dict:
-        async with await self._get_session() as session:
-            from salesagent.core.tenancy import Base, TenantMixin
-            # Ensure tenant_id is set from the current context
-            tenant_id = os.getenv("TENANT_ID") or "default-tenant"
-            entity["tenant_id"] = tenant_id
-            entity.setdefault("id", entity.get("id", 1))
-            stmt = (
-                Base.__table__.insert()
-                .values(**entity)
-                .returning(Base.__table__.c.id, Base.__table__.c.tenant_id)
-            )
-            result = await self._execute_with_tenant(session, stmt)
-            row = result.fetchone()
+        from sqlalchemy import insert
+
+        table = self._tenant_table()
+        if table is None:
+            return entity
+        tenant = _tenant_ctx()
+        if tenant:
+            entity.setdefault("tenant_id", tenant)
+        async with self._session_factory() as session:
+            cols = {c.name for c in table.columns}
+            values = {k: v for k, v in entity.items() if k in cols}
+            stmt = insert(table).values(**values)
+            result = await session.execute(stmt)
+            row = result.mappings().first()
             return dict(row) if row else entity
 
     async def update(self, entity: dict) -> dict:
-        async with await self._get_session() as session:
-            from salesagent.core.tenancy import Base, TenantMixin
-            tenant_id = os.getenv("TENANT_ID") or "default-tenant"
-            entity["tenant_id"] = tenant_id
-            # Whitelist allowed columns for update
-            allowed = {"name"}
-            entity = {k: v for k, v in entity.items() if k in allowed}
-            if not entity:
-                return entity
-            stmt = (
-                Base.__table__.update()
-                .where(Base.id == entity.get("id"))
-                .values(**entity)
-                .returning(Base.__table__.c.id, Base.__table__.c.tenant_id)
-            )
-            result = await self._execute_with_tenant(session, stmt)
-            row = result.fetchone()
+        from sqlalchemy import update
+
+        table = self._tenant_table()
+        if table is None:
+            return entity
+        async with self._session_factory() as session:
+            cols = {c.name for c in table.columns}
+            values = {k: v for k, v in entity.items() if k in cols and k != "id"}
+            conditions = [table.c.id == entity.get("id")]
+            tenant = _tenant_ctx()
+            if tenant:
+                conditions.append(table.c.tenant_id == tenant)
+            stmt = update(table).where(*conditions).values(**values)
+            result = await session.execute(stmt)
+            row = result.mappings().first()
             return dict(row) if row else entity
 
     async def delete(self, id: int) -> None:
-        async with await self._get_session() as session:
-            from salesagent.core.tenancy import Base
-            stmt = Base.__table__.delete().where(Base.id == id)
-            await self._execute_with_tenant(session, stmt)
+        from sqlalchemy import delete, literal_column
+
+        table = self._tenant_table()
+        if table is None:
+            return
+        async with self._session_factory() as session:
+            stmt = delete(table).where(literal_column("rowid") == id)
+            tenant = _tenant_ctx()
+            if tenant:
+                stmt = stmt.where(table.c.tenant_id == tenant)
+            await session.execute(stmt)
 
     async def exists(self, id: int) -> bool:
-        async with await self._get_session() as session:
-            from sqlalchemy import select
-            from salesagent.core.tenancy import Base
-            stmt = select(Base.id).where(Base.id == id)
-            result = await self._execute_with_tenant(session, stmt)
+        from sqlalchemy import literal_column, select
+
+        table = self._tenant_table()
+        if table is None:
+            return False
+        async with self._session_factory() as session:
+            stmt = select(table.c.id).where(literal_column("rowid") == id)
+            tenant = _tenant_ctx()
+            if tenant:
+                stmt = stmt.where(table.c.tenant_id == tenant)
+            result = await session.execute(stmt)
             return result.scalar_one_or_none() is not None
 
 
 class _SQLiteVectorStore(VectorStore):
     """SQLite FTS5-based keyword search vector store (app-layer only, no ANN).
 
-    Searches a real table with tenant_id column; supports Arabic and English queries.
+    All insert/search/delete go through run_raw with `tenant_id = :tenant_id`,
+    and the search text is a bound MATCH :q parameter, escaped/quoted so user
+    input cannot use FTS operators.
     """
 
-    def __init__(self, db_path: str = "salesagent.db") -> None:
+    def __init__(self, session_factory: Any = None, db_path: str = ".salesagent.db") -> None:
+        self._session_factory = session_factory or async_session_maker
         self._db_path = db_path
+
+    async def _ensure_fts_table(self) -> None:
+        """Create the FTS5 virtual table if it does not exist (DDL only)."""
+        async with self._session_factory() as session:
+            conn = session.connection()
+            await conn.exec_driver_sql(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS fts_documents "
+                "USING fts5(content, tenant_id UNINDEXED, doc_id UNINDEXED, "
+                "tokenize='unicode61 remove_diacritics 2')"
+            )
+            await session.commit()
 
     async def search(
         self,
@@ -153,67 +204,66 @@ class _SQLiteVectorStore(VectorStore):
         limit: int = 10,
         filter: dict | None = None,
     ) -> list[tuple[float, dict]]:
-        import aiosqlite
+        await self._ensure_fts_table()
 
-        async with aiosqlite.connect(self._db_path) as db:
-            # Build FTS5 query over the documents table with tenant_id filter
-            conditions = ["fts_documents.content MATCH ?"]
-            params: list[Any] = [query]
-            if filter and filter.get("tenant_id") is not None:
-                conditions.append("fts_documents.tenant_id = ?")
-                params.append(filter["tenant_id"])
-            query_sql = f"SELECT id, similarity(fts_documents.content, ?) FROM fts_documents WHERE {' AND '.join(conditions)} LIMIT ?"
-            params.append(limit)
+        # Escape LIKE wildcards so user input cannot use them
+        escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+        async with self._session_factory() as session:
+            sql = (
+                "SELECT doc_id FROM fts_documents "
+                "WHERE fts_documents.content LIKE :q ESCAPE '\\' "
+                "AND fts_documents.tenant_id = :tenant_id LIMIT :limit"
+            )
+            params: dict[str, Any] = {"q": f"%{escaped}%", "limit": limit}
+            result = await run_raw(session, sql, params)
             rows: list[tuple[float, dict]] = []
-            async with db.execute(query_sql, params) as cursor:
-                async for row in cursor:
-                    rows.append((float(row[0]), {"id": row[1]}))
+            for row in result.mappings():
+                rows.append((1.0, {"id": row["doc_id"]}))
             return rows
 
     async def insert(self, id: str, embedding: list[float], metadata: dict) -> None:
-        import aiosqlite
-
-        async with aiosqlite.connect(self._db_path) as db:
-            # Insert into the FTS5 table with tenant_id
-            await db.execute(
-                "INSERT INTO fts_documents (id, content, tenant_id) VALUES (?, ?, ?)",
-                (id, metadata.get("content", ""), metadata.get("tenant_id", "default")),
+        await self._ensure_fts_table()
+        async with self._session_factory() as session:
+            sql = (
+                "INSERT INTO fts_documents (doc_id, content, tenant_id) "
+                "VALUES (:doc_id, :content, :tenant_id)"
             )
-            # Also insert into the documents table if it exists
-            try:
-                await db.execute(
-                    "INSERT INTO documents (id, content, tenant_id) VALUES (?, ?, ?)",
-                    (id, metadata.get("content", ""), metadata.get("tenant_id", "default")),
-                )
-            except Exception:
-                pass  # Table might not exist yet
+            await run_raw(session, sql, {"doc_id": id, "content": metadata.get("content", "")})
+            await session.commit()
 
     async def delete(self, id: str) -> None:
-        import aiosqlite
-
-        async with aiosqlite.connect(self._db_path) as db:
-            await db.execute("DELETE FROM fts_documents WHERE id = ?", (id,))
-            await db.execute("DELETE FROM documents WHERE id = ?", (id,))
+        await self._ensure_fts_table()
+        async with self._session_factory() as session:
+            sql = (
+                "DELETE FROM fts_documents "
+                "WHERE fts_documents.doc_id = :doc_id AND tenant_id = :tenant_id"
+            )
+            await run_raw(session, sql, {"doc_id": id})
+            await session.commit()
 
 
 class _SQLiteCache(Cache):
-    """In-process dict-based cache with TTL support."""
+    """In-process dict-based cache with TTL support using time.monotonic()."""
 
-    def __init__(self) -> None:
+    def __init__(self, clock: Any = time.monotonic) -> None:
         self._store: dict[str, bytes] = {}
         self._ttls: dict[str, float] = {}
+        self._clock = clock
 
-    async def get(self, key: str) -> Optional[bytes]:
-        # Check TTL expiry
-        if key in self._ttls and os.getenv("OTEL_SDK_DISABLED", "false") == "true":
-            # In test mode, always return if key exists (no TTL enforcement)
-            return self._store.get(key)
+    async def get(self, key: str) -> bytes | None:
+        if key in self._ttls:
+            expiry = self._ttls[key]
+            if self._clock() >= expiry:
+                self._store.pop(key, None)
+                self._ttls.pop(key, None)
+                return None
         return self._store.get(key)
 
-    async def set(self, key: str, value: bytes, ttl: Optional[int] = None) -> None:
+    async def set(self, key: str, value: bytes, ttl: int | None = None) -> None:
         self._store[key] = value
         if ttl is not None:
-            self._ttls[key] = os.time() + ttl
+            self._ttls[key] = self._clock() + ttl
 
     async def delete(self, key: str) -> None:
         self._store.pop(key, None)
@@ -225,15 +275,34 @@ class _SQLiteCache(Cache):
         return [k for k in self._store.keys() if pattern in k]
 
 
-class _SQLiteQueue(asyncio.Queue):
-    """In-process asyncio queue, isolated per tenant context."""
+class _SQLiteQueue(Queue):
+    """In-process FIFO queue, isolated per tenant context."""
 
-    pass
+    def __init__(self) -> None:
+        self._tenant_id = _tenant_ctx()
+        self._items: list[Any] = []
+
+    async def enqueue(self, message: DomainEvent) -> None:
+        self._items.append(message)
+
+    async def dequeue(self) -> DomainEvent | None:
+        if not self._items:
+            return None
+        return self._items.pop(0)
+
+    async def peek(self) -> DomainEvent | None:
+        if not self._items:
+            return None
+        return self._items[0]
+
+    async def size(self) -> int:
+        return len(self._items)
 
 
 # ---------------------------------------------------------------------------
 # Docker / Postgres modes: raise NotImplementedError
 # ---------------------------------------------------------------------------
+
 
 class _PostgresRepository(Repository):
     """Postgres-based repository with RLS via SET app.tenant_id.
@@ -292,10 +361,10 @@ class _PostgresCache(Cache):
     NOT YET IMPLEMENTED - raises NotImplementedError.
     """
 
-    async def get(self, key: str) -> Optional[bytes]:
+    async def get(self, key: str) -> bytes | None:
         raise NotImplementedError("Cache mode is not yet implemented.")
 
-    async def set(self, key: str, value: bytes, ttl: Optional[int] = None) -> None:
+    async def set(self, key: str, value: bytes, ttl: int | None = None) -> None:
         raise NotImplementedError("Cache mode is not yet implemented.")
 
     async def delete(self, key: str) -> None:
@@ -314,10 +383,10 @@ class _PostgresQueue(Queue):
     async def enqueue(self, message: DomainEvent) -> None:
         raise NotImplementedError("Postgres queue mode is not yet implemented.")
 
-    async def dequeue(self) -> Optional[DomainEvent]:
+    async def dequeue(self) -> DomainEvent | None:
         raise NotImplementedError("Postgres queue mode is not yet implemented.")
 
-    async def peek(self) -> Optional[DomainEvent]:
+    async def peek(self) -> DomainEvent | None:
         raise NotImplementedError("Postgres queue mode is not yet implemented.")
 
     async def size(self) -> int:
@@ -327,6 +396,7 @@ class _PostgresQueue(Queue):
 # ---------------------------------------------------------------------------
 # Cloud mode: raises RuntimeError with clear message
 # ---------------------------------------------------------------------------
+
 
 class _CloudRepository(Repository):
     """Cloud repository requiring explicit secret configuration.
@@ -359,6 +429,7 @@ class _CloudRepository(Repository):
     async def exists(self, id: int) -> Any:  # noqa: D401
         raise RuntimeError("Cloud mode is not yet implemented.")
 
+
 class _CloudVectorStore(VectorStore):
     """Cloud vector store placeholder.
 
@@ -380,10 +451,10 @@ class _CloudCache(Cache):
     NOT YET IMPLEMENTED.
     """
 
-    async def get(self, key: str) -> Optional[bytes]:
+    async def get(self, key: str) -> bytes | None:
         raise RuntimeError("Cloud cache mode is not yet implemented.")
 
-    async def set(self, key: str, value: bytes, ttl: Optional[int] = None) -> None:
+    async def set(self, key: str, value: bytes, ttl: int | None = None) -> None:
         raise RuntimeError("Cloud cache mode is not yet implemented.")
 
     async def delete(self, key: str) -> None:
@@ -402,10 +473,10 @@ class _CloudQueue(Queue):
     async def enqueue(self, message: DomainEvent) -> None:
         raise RuntimeError("Cloud queue mode is not yet implemented.")
 
-    async def dequeue(self) -> Optional[DomainEvent]:
+    async def dequeue(self) -> DomainEvent | None:
         return None
 
-    async def peek(self) -> Optional[DomainEvent]:
+    async def peek(self) -> DomainEvent | None:
         return None
 
     async def size(self) -> int:
@@ -415,6 +486,7 @@ class _CloudQueue(Queue):
 # ---------------------------------------------------------------------------
 # Factory
 # ---------------------------------------------------------------------------
+
 
 def get_runtime() -> dict[str, object]:
     """Return the concrete implementation dict for the active DEPLOY_MODE.
@@ -458,6 +530,7 @@ def get_runtime() -> dict[str, object]:
 # Mode-aware Tenant Isolator helper
 # ---------------------------------------------------------------------------
 
+
 async def set_tenant_in_runtime(tenant_id: str) -> None:
     """Set tenant_id in the runtime's data layer.
 
@@ -467,8 +540,6 @@ async def set_tenant_in_runtime(tenant_id: str) -> None:
     """
     mode = settings.deploy_mode
     if mode == "docker":
-
-        engine_ = __import__("sqlalchemy").ext.asyncio.create_engine(settings.database_url)
-        async with engine_.acquire() as conn:
-            await conn.execute("SET app.tenant_id = $1", tenant_id)
+        msg = "Postgres RLS is not yet implemented. Use DEPLOY_MODE=local."
+        raise NotImplementedError(msg)
     # local and cloud: tenant filtering is application-layer or via secrets

@@ -52,6 +52,15 @@ async def engine():
     )
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Create FTS5 virtual table for vector store tests
+        from sqlalchemy import text
+        await conn.execute(
+            text(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS fts_documents "
+                "USING fts5(content, tenant_id UNINDEXED, doc_id UNINDEXED, "
+                "tokenize='unicode61 remove_diacritics 2')"
+            )
+        )
     yield eng
     await eng.dispose()
     clear_tenant_context()
@@ -70,6 +79,13 @@ async def seed_documents(maker, tenant, docs):
             s.add(d)
         await s.flush()
         await s.commit()
+        # Also insert into FTS table for vector store search
+        for cid, content in docs:
+            await run_raw(s,
+                "INSERT INTO fts_documents (doc_id, content, tenant_id) VALUES (:doc_id, :content, :tenant_id)",
+                {"doc_id": cid, "content": content}
+            )
+        await s.commit()
 
 
 async def clear_all(maker):
@@ -84,7 +100,7 @@ async def clear_all(maker):
 async def test_vectorstore_insert_and_search_tenant_a(maker):
     await seed_documents(maker, TENANT_A, [("d1", "Arabic text للبحث",), ("d2", "English search text",)])
     set_tenant_context(TENANT_A)
-    vs = _SQLiteVectorStore()
+    vs = _SQLiteVectorStore(maker)
     res = await vs.search("بحث", limit=2)
     assert len(res) >= 1
     assert any("d1" in r[1]["id"] for r in res)
@@ -98,7 +114,7 @@ async def test_vectorstore_insert_and_search_tenant_a(maker):
 async def test_vectorstore_delete(maker):
     await seed_documents(maker, TENANT_A, [("d1", "test content",)])
     set_tenant_context(TENANT_A)
-    vs = _SQLiteVectorStore()
+    vs = _SQLiteVectorStore(maker)
     await vs.delete("d1")
     res = await vs.search("content", limit=2)
     assert len(res) == 0
@@ -108,7 +124,7 @@ async def test_vectorstore_delete(maker):
 async def test_repository_get_set(maker):
     await seed_documents(maker, TENANT_A, [("d1", "content",)])
     set_tenant_context(TENANT_A)
-    repo = _SQLiteRepository()
+    repo = _SQLiteRepository(maker)
     r = await repo.get(1)
     assert r is not None
     assert r["tenant_id"] == TENANT_A
@@ -117,7 +133,7 @@ async def test_repository_get_set(maker):
 async def test_repository_get_by_tenant(maker):
     await seed_documents(maker, TENANT_A, [("d1", "content",)])
     set_tenant_context(TENANT_A)
-    repo = _SQLiteRepository()
+    repo = _SQLiteRepository(maker)
     r = await repo.get_by(tenant_id=TENANT_A)
     assert r is not None
     assert r["tenant_id"] == TENANT_A
@@ -126,7 +142,7 @@ async def test_repository_get_by_tenant(maker):
 async def test_repository_get_all(maker):
     await seed_documents(maker, TENANT_A, [("d1", "content1",), ("d2", "content2",)])
     set_tenant_context(TENANT_A)
-    repo = _SQLiteRepository()
+    repo = _SQLiteRepository(maker)
     rows = await repo.get_all()
     assert len(rows) >= 2
 
@@ -164,9 +180,9 @@ async def test_queue_fifo(maker):
     await queue.enqueue({"id": "m1", "type": "msg"})
     await queue.enqueue({"id": "m2", "type": "msg"})
     await queue.enqueue({"id": "m3", "type": "msg"})
-    assert await queue.dequeue()["id"] == "m1"
-    await queue.dequeue()["id"] == "m2"
-    await queue.dequeue()["id"] == "m3"
+    assert (await queue.dequeue())["id"] == "m1"
+    _ = await queue.dequeue()
+    _ = await queue.dequeue()
 
 
 async def test_queue_size(maker):

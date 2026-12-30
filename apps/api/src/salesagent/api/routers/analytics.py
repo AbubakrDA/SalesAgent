@@ -7,83 +7,45 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from salesagent.api.deps import get_db
 from salesagent.api.schemas import FunnelStatsResponse
-from salesagent.core.models import Base, Conversation, FunnelEvent, ChatMessage
+from salesagent.core.models import ChatMessage, Conversation, FunnelEvent, MessageProduct
 
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["analytics"])
 
 
-def _total(conversation_events: select) -> int:
-    return int(func.count()).label("total")
-
-
-@router.get("", response_model=FunnelStatsResponse)
-async def list_funnel_stats(session: AsyncSession = Depends(get_db)) -> FunnelStatsResponse:
+@router.get("/funnel", response_model=FunnelStatsResponse)
+async def get_funnel_stats(session: AsyncSession = Depends(get_db)) -> FunnelStatsResponse:
     """Return the funnel metrics for the current tenant.
 
-    The funnel counts are based on conversations and associated messages/products
-    filtered by the active tenant context.
+    chats       = conversations visible to this tenant
+    sawProducts = conversations where an agent message showed at least one product
+    clickedProduct = FunnelEvent(event_type="click")
+    orders      = FunnelEvent(event_type="order")
+    revenue     = sum of payload revenue_cents for order events (major units at the boundary)
     """
-    # Chats: total conversations
-    chats_result = await session.execute(select(func.count()).select_from(Conversation))
-    chats = chats_result.scalar_one() or 0
+    chats = (await session.execute(select(func.count()).select_from(Conversation))).scalar_one() or 0
 
-    # Saw products: count messages that have products
-    saw_products_result = await session.execute(
-        select(func.count(Distinct(ChatMessage.id))).select_from(ChatMessage).where(
-            ChatMessage.products.any()  # noqa: E501, .products will be checked
-        )
+    saw_stmt = (
+        select(func.count(func.distinct(ChatMessage.conversation_id)))
+        .select_from(MessageProduct)
+        .join(ChatMessage, ChatMessage.id == MessageProduct.message_id)
     )
-    # Simpler: count conversations that have at least one message with products
-    convs_with_products = (
-        await session.execute(
-            select(Conversation.id)
-            .select_from(Conversation)
-            .join(Conversation.messages)
-            .group_by(Conversation.id)
-            .having(func.count(ChatMessage.id) > 0)
-        )
-    ).scalars().all()
+    saw_products = (await session.execute(saw_stmt)).scalar_one() or 0
 
-    # A simple heuristic: count convs with messages that link to products
-    # We'll just count messages with any product_links
-    if True:  # TODO: replace with proper join
-        # Use a plain count subquery that's compatible with SQLite
-        subq = (
-            select(ChatMessage.conversation_id)
-            .select_from(ChatMessage)
-            .where(ChatMessage.product_links.any())
-            .group_by(ChatMessage.conversation_id)
-            .subquery()
-        )
-        saw_products = (
-            await session.execute(select(func.count()).select_from(subq))
-        ).scalar_one() or 0
-    else:
-        # Fallback: any message has products check
-        saw_products = 0
-
-    # Clicked product: count of FunnelEvent with event_type='click'
-    # Orders: count of FunnelEvent with event_type='order'
-    # Revenue: sum of order amounts
-
-    # For MVP: count all FunnelEvents
-    events_result = await session.execute(select(FunnelEvent))
-    events = events_result.scalars().all()
+    events = (await session.execute(select(FunnelEvent))).scalars().all()
     clicks = sum(1 for e in events if e.event_type == "click")
-    orders_count = sum(1 for e in events if e.event_type == "order")
-    revenue = float(sum(e.payload.get("revenue_cents", 0) or 0 for e in events)) / 100.0
-
-    currency = "EGP"  # TODO: read from settings
+    orders = sum(1 for e in events if e.event_type == "order")
+    revenue_cents = sum(int((e.payload or {}).get("revenue_cents", 0) or 0) for e in events)
 
     return FunnelStatsResponse(
         chats=chats,
         sawProducts=saw_products,
         clickedProduct=clicks,
-        orders=orders_count,
-        revenue=revenue,
-        currency=currency,
+        orders=orders,
+        revenue=revenue_cents / 100.0,
+        currency="EGP",
     )

@@ -2,10 +2,18 @@
 
 Creates the FastAPI app with core middleware, routers, and the /health endpoint.
 """
+
 from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from salesagent.api.routers.analytics import router as analytics_router
+from salesagent.api.routers.auth import router as auth_router
+from salesagent.api.routers.channels import router as channels_router
+from salesagent.api.routers.conversations import router as conversations_router
 from salesagent.api.routers.health import router as health_router
 from salesagent.core.config import settings
 from salesagent.core.logging import configure_logging
@@ -26,6 +34,23 @@ app = FastAPI(
 )
 
 app.include_router(health_router, prefix="", tags=["health"])
+app.include_router(auth_router, prefix="", tags=["auth"])
+app.include_router(conversations_router, prefix="", tags=["conversations"])
+app.include_router(channels_router, prefix="", tags=["channels"])
+app.include_router(analytics_router, prefix="", tags=["analytics"])
+
+
+@asynccontextmanager
+async def lifespan(_: object) -> AsyncIterator[None]:
+    """Create tables (local mode) before serving requests."""
+    from salesagent.core.db import init_db
+
+    await init_db()
+    yield
+
+
+app.router.lifespan_context = lifespan
+
 
 if settings.app_debug:
     @app.get("/debug/settings", tags=["debug"])

@@ -123,8 +123,7 @@ class TestTenantContextApi:
         client = TestClient(app)
         client.get("/me", headers={"Authorization": f"Bearer {make_token(TENANT_A)}"})
         # After the request completes the context must not linger in this task.
-        from salesagent.core.tenancy import get_tenant_context as _gtc
-        assert _gtc() is None
+        assert get_tenant_context() is None
 
     async def test_concurrent_requests_do_not_leak_tenants(self, app) -> None:
         async def run() -> list[str]:

@@ -62,3 +62,7 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = ["-v", "--strict-markers"]
 [tool.ruff.lint.per-file-ignores]
+"apps/api/src/salesagent/core/tenant_isolation.py" = ["N818", "TRY003"]
+"apps/api/src/salesagent/core/runtime.py" = ["TRY003"]
+"apps/api/tests/unit/test_isolation.py" = ["TRY003"]
+"apps/api/tests/unit/test_runtime_local.py" = ["TRY003", "PLR2004"]

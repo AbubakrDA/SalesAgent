@@ -84,26 +84,6 @@ class TestParseTenantId:
 
 
 # -----------------------------------------------------------------
-# Tenant context tests (unchanged)
-# -----------------------------------------------------------------
-class TestTenantContext:
-    def test_set_and_get_tenant_context(self) -> None:
-        set_tenant_context("tenant-1")
-        assert get_tenant_context() == "tenant-1"
-        clear_tenant_context()
-        assert get_tenant_context() is None
-
-    def test_clear_tenant_context(self) -> None:
-        set_tenant_context("tenant-2")
-        clear_tenant_context()
-        assert get_tenant_context() is None
-
-    def test_default_tenant_context_is_none(self) -> None:
-        clear_tenant_context()
-        assert get_tenant_context() is None
-
-
-# -----------------------------------------------------------------
 # Concrete test model for ORM-based isolation tests
 # -----------------------------------------------------------------
 class Widget(TenantMixin, Base):

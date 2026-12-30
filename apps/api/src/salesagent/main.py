@@ -26,11 +26,22 @@ init_tracing()
 # Install tenant isolation (idempotent) - registers SQLAlchemy event listeners
 install_tenant_isolation()
 
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Create tables (and seed defaults) before serving requests."""
+    from salesagent.core.db import init_db
+
+    await init_db()
+    yield
+
+
 app = FastAPI(
     title="SalesAgent API",
     description="Multi-tenant, multi-agent AI sales platform",
     version="0.1.0",
     debug=settings.app_debug,
+    lifespan=lifespan,
 )
 
 app.include_router(health_router, prefix="", tags=["health"])
@@ -38,18 +49,6 @@ app.include_router(auth_router, prefix="", tags=["auth"])
 app.include_router(conversations_router, prefix="", tags=["conversations"])
 app.include_router(channels_router, prefix="", tags=["channels"])
 app.include_router(analytics_router, prefix="", tags=["analytics"])
-
-
-@asynccontextmanager
-async def lifespan(_: object) -> AsyncIterator[None]:
-    """Create tables (local mode) before serving requests."""
-    from salesagent.core.db import init_db
-
-    await init_db()
-    yield
-
-
-app.router.lifespan_context = lifespan
 
 
 if settings.app_debug:

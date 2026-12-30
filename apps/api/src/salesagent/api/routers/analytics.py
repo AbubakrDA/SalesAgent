@@ -8,33 +8,43 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from salesagent.api.deps import get_db
+from salesagent.api.deps import get_db, tenant_context
 from salesagent.api.schemas import FunnelStatsResponse
-from salesagent.core.models import ChatMessage, Conversation, FunnelEvent, MessageProduct
+from salesagent.core.models import ChatMessage, Conversation, FunnelEvent
 
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["analytics"])
 
 
 @router.get("/funnel", response_model=FunnelStatsResponse)
-async def get_funnel_stats(session: AsyncSession = Depends(get_db)) -> FunnelStatsResponse:
+async def get_funnel_stats(
+    tenant: str = Depends(tenant_context),
+    session: AsyncSession = Depends(get_db),
+) -> FunnelStatsResponse:
     """Return the funnel metrics for the current tenant.
 
-    chats       = conversations visible to this tenant
-    sawProducts = conversations where an agent message showed at least one product
-    clickedProduct = FunnelEvent(event_type="click")
-    orders      = FunnelEvent(event_type="order")
-    revenue     = sum of payload revenue_cents for order events (major units at the boundary)
+    chats       = number of conversations visible to the tenant
+    sawProducts = number of distinct conversations with at least one message
+                   that has at least one attached product
+    clickedProduct = number of FunnelEvent rows with event_type 'click'
+    orders      = number of FunnelEvent rows with event_type 'order'
+    revenue     = sum of payload revenue_cents over order events (major units)
     """
-    chats = (await session.execute(select(func.count()).select_from(Conversation))).scalar_one() or 0
-
-    saw_stmt = (
-        select(func.count(func.distinct(ChatMessage.conversation_id)))
-        .select_from(MessageProduct)
-        .join(ChatMessage, ChatMessage.id == MessageProduct.message_id)
+    conv_stmt = (
+        select(Conversation)
+        .options(selectinload(Conversation.messages).selectinload(ChatMessage.product_links))
     )
-    saw_products = (await session.execute(saw_stmt)).scalar_one() or 0
+    convs = (await session.execute(conv_stmt)).scalars().all()
+    chats = len(convs)
+
+    saw_conversations = set()
+    for c in convs:
+        for m in (c.messages or []):
+            if m.product_links:
+                saw_conversations.add(c.id)
+    saw_products = len(saw_conversations)
 
     events = (await session.execute(select(FunnelEvent))).scalars().all()
     clicks = sum(1 for e in events if e.event_type == "click")

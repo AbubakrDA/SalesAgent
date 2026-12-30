@@ -2,7 +2,6 @@
 
 Creates the FastAPI app with core middleware, routers, and the /health endpoint.
 """
-
 from __future__ import annotations
 
 from fastapi import FastAPI
@@ -10,10 +9,14 @@ from fastapi import FastAPI
 from salesagent.api.routers.health import router as health_router
 from salesagent.core.config import settings
 from salesagent.core.logging import configure_logging
+from salesagent.core.tenant_isolation import install_tenant_isolation
 from salesagent.core.tracing import init_tracing
 
 configure_logging(level=20 if settings.app_debug else 30, json_logs=not settings.app_debug)
 init_tracing()
+
+# Install tenant isolation (idempotent) - registers SQLAlchemy event listeners
+install_tenant_isolation()
 
 app = FastAPI(
     title="SalesAgent API",

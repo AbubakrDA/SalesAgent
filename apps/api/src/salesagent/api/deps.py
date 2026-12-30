@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import AsyncGenerator
 from typing import Any
 
-from fastapi import Depends, FastAPI, Request, HTTPException
+from fastapi import HTTPException, Request
 
 from salesagent.core.tenancy import clear_tenant_context, parse_tenant_id, set_tenant_context
+
+_JWT_TOKEN_PARTS = 3
 
 
 def _decode_verified_token(request: Request) -> dict[str, Any] | None:
@@ -29,7 +32,7 @@ def _decode_verified_token(request: Request) -> dict[str, Any] | None:
         return None
     token = auth[7:].strip()
     parts = token.split(".")
-    if len(parts) != 3:
+    if len(parts) != _JWT_TOKEN_PARTS:
         return None
     payload_b64 = parts[1]
     payload_b64 += "=" * (-len(payload_b64) % 4)
@@ -40,7 +43,7 @@ def _decode_verified_token(request: Request) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
-async def tenant_context(request: Request) -> str:
+async def tenant_context(request: Request) -> AsyncGenerator[str, None]:
     """FastAPI dependency: set tenant context for the request.
 
     - Derives tenant_id ONLY from the verified principal (JWT claim).

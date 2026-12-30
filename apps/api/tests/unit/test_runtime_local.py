@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 import pytest_asyncio
 from sqlalchemy import String
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -203,28 +204,94 @@ def test_get_runtime_local_mode():
 
 
 def test_get_runtime_docker_mode():
-    import pytest as pytest_mod
-
     from salesagent.core.config import settings
     from salesagent.core.runtime import get_runtime
     original = settings.deploy_mode
     settings.deploy_mode = "docker"
     try:
-        with pytest_mod.raises(NotImplementedError):
+        with pytest.raises(NotImplementedError):
             get_runtime()
     finally:
         settings.deploy_mode = original
 
 
 def test_get_runtime_cloud_mode():
-    import pytest as pytest_mod
-
     from salesagent.core.config import settings
     from salesagent.core.runtime import get_runtime
     original = settings.deploy_mode
+    original_secret = settings.secret_key
     settings.deploy_mode = "cloud"
+    settings.secret_key = "real-secret-key-change-me"
     try:
-        with pytest_mod.raises(NotImplementedError):
+        with pytest.raises(NotImplementedError):
             get_runtime()
     finally:
         settings.deploy_mode = original
+        settings.secret_key = original_secret
+
+
+# Cloud mode validation tests
+def test_invalid_deploy_mode_rejected():
+    """Settings(deploy_mode="invalid") raises ValidationError at config level."""
+    from pydantic import ValidationError
+
+    from salesagent.core.config import Settings
+    with pytest.raises(ValidationError):
+        Settings(deploy_mode="invalid")
+
+
+def test_cloud_mode_refuses_sqlite():
+    """Cloud mode with SQLite database_url raises RuntimeError BEFORE NotImplementedError."""
+    from salesagent.core.config import settings
+    from salesagent.core.runtime import get_runtime
+
+    original_mode = settings.deploy_mode
+    original_db = settings.database_url
+    settings.deploy_mode = "cloud"
+    settings.database_url = "sqlite+aiosqlite:///.salesagent.db"
+    try:
+        with pytest.raises(RuntimeError, match="Cloud mode refuses SQLite"):
+            get_runtime()
+    finally:
+        settings.deploy_mode = original_mode
+        settings.database_url = original_db
+
+
+def test_cloud_mode_refuses_missing_secrets():
+    """Cloud mode with default/placeholder SECRET_KEY raises RuntimeError BEFORE NotImplementedError."""
+    from salesagent.core.config import settings
+    from salesagent.core.runtime import get_runtime
+
+    original_mode = settings.deploy_mode
+    original_secret = settings.secret_key
+    original_db = settings.database_url
+    settings.deploy_mode = "cloud"
+    settings.database_url = "postgresql+asyncpg://user:pass@host/db"
+    settings.secret_key = "change-me-in-production"  # placeholder
+    try:
+        with pytest.raises(RuntimeError, match="Cloud mode requires a non-default SECRET_KEY"):
+            get_runtime()
+    finally:
+        settings.deploy_mode = original_mode
+        settings.secret_key = original_secret
+        settings.database_url = original_db
+
+
+def test_cloud_mode_valid_config_raises_notimplemented():
+    """Cloud mode with valid Postgres URL and real secret raises NotImplementedError (cloud not implemented)."""
+    from salesagent.core.config import settings
+    from salesagent.core.runtime import get_runtime
+
+    original_mode = settings.deploy_mode
+    original_secret = settings.secret_key
+    original_db = settings.database_url
+    settings.deploy_mode = "cloud"
+    settings.database_url = "postgresql+asyncpg://user:pass@host/db"
+    settings.secret_key = "real-secret-key-change-me"
+    try:
+        with pytest.raises(NotImplementedError, match="Cloud mode is not yet implemented"):
+            get_runtime()
+    finally:
+        settings.deploy_mode = original_mode
+        settings.secret_key = original_secret
+        settings.database_url = original_db

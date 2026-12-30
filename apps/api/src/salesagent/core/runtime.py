@@ -514,6 +514,20 @@ def get_runtime() -> dict[str, object]:
         raise NotImplementedError(msg)
 
     if settings.deploy_mode == "cloud":
+        # Refuse SQLite — cloud requires managed Postgres
+        if "sqlite" in settings.database_url.lower():
+            msg = (
+                f"Cloud mode refuses SQLite; configure a managed Postgres database_url. "
+                f"Got: {settings.database_url}"
+            )
+            raise RuntimeError(msg)
+        # Refuse missing secrets — cloud requires non-default SECRET_KEY
+        if settings.secret_key == "change-me-in-production" or not settings.secret_key:
+            msg = (
+                f"Cloud mode requires a non-default SECRET_KEY. "
+                f"Got: {settings.secret_key}"
+            )
+            raise RuntimeError(msg)
         msg = (
             "Cloud mode is not yet implemented. "
             "Use DEPLOY_MODE=local for now. "

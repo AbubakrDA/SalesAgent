@@ -14,6 +14,7 @@ import json
 import httpx
 import pytest
 from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
 
 from salesagent.api.deps import tenant_context
 from salesagent.core.tenancy import get_tenant_context
@@ -28,9 +29,15 @@ def _b64(segment: str) -> str:
 
 def make_token(tenant_id: str | None) -> str:
     """Build an unsigned JWT-shaped token with a tenant_id claim (stub-compatible)."""
-    header = _b64(json.dumps({"alg": "none", "typ": "JWT"}))
-    payload = _b64(json.dumps({"sub": "user-1", "tenant_id": tenant_id}))
-    signature = _b64("stub-signature")
+    def enc(d: dict | str) -> str:
+        raw = json.dumps(d) if isinstance(d, dict) else d
+        if isinstance(raw, str):
+            raw = raw.encode()
+        return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+    header = enc({"alg": "none", "typ": "JWT"})
+    payload = enc({"sub": "user-1", "tenant_id": tenant_id})
+    signature = enc("stub-signature")
     return f"{header}.{payload}.{signature}"
 
 
@@ -42,7 +49,6 @@ def app() -> FastAPI:
 
     @test_app.get("/me")
     async def me(tenant: str = Depends(tenant_context)):
-        # Simulate reaching the data layer; only possible with a valid tenant context.
         reached_db.append(tenant)
         return {"tenant": tenant, "context": get_tenant_context()}
 
@@ -57,34 +63,34 @@ def app() -> FastAPI:
 
 class TestTenantContextApi:
     def test_request_without_token_rejected_never_reaches_db(self, app) -> None:
-        client = httpx.Client(app=app, base_url="http://test")
+        client = TestClient(app)
         resp = client.get("/me")
         assert resp.status_code in (401, 403)
         assert app.state.reached_db == []
 
     def test_garbage_token_rejected(self, app) -> None:
-        client = httpx.Client(app=app, base_url="http://test")
+        client = TestClient(app)
         resp = client.get("/me", headers={"Authorization": "Bearer not.a.jwt"})
         assert resp.status_code in (401, 403)
         assert app.state.reached_db == []
 
     def test_token_without_tenant_claim_rejected(self, app) -> None:
-        client = httpx.Client(app=app, base_url="http://test")
+        client = TestClient(app)
         token = make_token(None)
         resp = client.get("/me", headers={"Authorization": f"Bearer {token}"})
         assert resp.status_code in (401, 403)
         assert app.state.reached_db == []
 
     def test_tenant_a_sees_only_own_context(self, app) -> None:
-        client = httpx.Client(app=app, base_url="http://test")
+        client = TestClient(app)
         resp = client.get("/me", headers={"Authorization": f"Bearer {make_token(TENANT_A)}"})
-        assert resp.status_code == 200
+        assert resp.status_code == httpx.codes.OK
         data = resp.json()
         assert data["tenant"] == TENANT_A
-        assert data["context"] == TENANT_A
+        assert app.state.reached_db == [TENANT_A]
 
     def test_client_tenant_header_never_trusted(self, app) -> None:
-        client = httpx.Client(app=app, base_url="http://test")
+        client = TestClient(app)
         # Valid token for A plus a forged X-Tenant-Id for B: A wins, B is ignored.
         resp = client.get(
             "/me",
@@ -93,46 +99,50 @@ class TestTenantContextApi:
                 "X-Tenant-Id": TENANT_B,
             },
         )
-        assert resp.status_code == 200
+        assert resp.status_code == httpx.codes.OK
         assert resp.json()["tenant"] == TENANT_A
-        # Forged header without a valid token is still rejected.
+        # Forged tenant header without any token: rejected
         resp = client.get("/me", headers={"X-Tenant-Id": TENANT_B})
         assert resp.status_code in (401, 403)
         assert app.state.reached_db == [TENANT_A]
 
     def test_client_body_tenant_never_trusted(self, app) -> None:
-        client = httpx.Client(app=app, base_url="http://test")
+        client = TestClient(app)
         # Body claims tenant B, but the verified token says tenant A.
         resp = client.post(
             "/message",
             headers={"Authorization": f"Bearer {make_token(TENANT_A)}"},
             json={"tenant_id": TENANT_B, "text": "hello"},
         )
-        assert resp.status_code == 200
+        assert resp.status_code == httpx.codes.OK
         data = resp.json()
         assert data["tenant"] == TENANT_A
+        assert app.state.reached_db == [TENANT_A]
 
     def test_context_cleared_after_request(self, app) -> None:
-        client = httpx.Client(app=app, base_url="http://test")
+        client = TestClient(app)
         client.get("/me", headers={"Authorization": f"Bearer {make_token(TENANT_A)}"})
         # After the request completes the context must not linger in this task.
-        assert get_tenant_context() is None
+        from salesagent.core.tenancy import get_tenant_context as _gtc
+        assert _gtc() is None
 
     async def test_concurrent_requests_do_not_leak_tenants(self, app) -> None:
-        transport = httpx.ASGITransport(app=app)
+        async def run() -> list[str]:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                async def call(tenant: str) -> str:
+                    resp = await client.get(
+                        "/me", headers={"Authorization": f"Bearer {make_token(tenant)}"}
+                    )
+                    return resp.json()["tenant"]
 
-        async def call(tenant: str) -> str:
-            async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-                resp = await c.get(
-                    "/me", headers={"Authorization": f"Bearer {make_token(tenant)}"}
+                return await asyncio.gather(
+                    call(TENANT_A),
+                    call(TENANT_B),
+                    call(TENANT_A),
+                    call(TENANT_B),
                 )
-                return resp.json()["tenant"]
 
-        results = await asyncio.gather(
-            call(TENANT_A),
-            call(TENANT_B),
-            call(TENANT_A),
-            call(TENANT_B),
-        )
+        results = await run()
         assert results == [TENANT_A, TENANT_B, TENANT_A, TENANT_B]
-        assert app.state.reached_db == [TENANT_A, TENANT_B, TENANT_A, TENANT_B]

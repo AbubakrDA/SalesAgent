@@ -186,3 +186,45 @@ async def test_queue_size(maker):
     assert await queue.size() == 0
     await queue.enqueue({"id": "m1", "type": "msg"})
     assert await queue.size() == 1
+
+
+# Factory tests
+def test_get_runtime_local_mode():
+    from salesagent.core.runtime import get_runtime
+    rt = get_runtime()
+    assert "repository" in rt
+    assert "vector_store" in rt
+    assert "cache" in rt
+    assert "queue" in rt
+    assert isinstance(rt["repository"], _SQLiteRepository)
+    assert isinstance(rt["vector_store"], _SQLiteVectorStore)
+    assert isinstance(rt["cache"], _SQLiteCache)
+    assert isinstance(rt["queue"], _SQLiteQueue)
+
+
+def test_get_runtime_docker_mode():
+    import pytest as pytest_mod
+
+    from salesagent.core.config import settings
+    from salesagent.core.runtime import get_runtime
+    original = settings.deploy_mode
+    settings.deploy_mode = "docker"
+    try:
+        with pytest_mod.raises(NotImplementedError):
+            get_runtime()
+    finally:
+        settings.deploy_mode = original
+
+
+def test_get_runtime_cloud_mode():
+    import pytest as pytest_mod
+
+    from salesagent.core.config import settings
+    from salesagent.core.runtime import get_runtime
+    original = settings.deploy_mode
+    settings.deploy_mode = "cloud"
+    try:
+        with pytest_mod.raises(NotImplementedError):
+            get_runtime()
+    finally:
+        settings.deploy_mode = original

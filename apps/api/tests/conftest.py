@@ -5,10 +5,14 @@ Also ensures the salesagent package is importable.
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 import pytest
+
+# Ensure OTEL SDK is disabled to avoid auto-initialization issues
+os.environ.setdefault("OTEL_SDK_DISABLED", "true")
 
 # Add the project source directory so salesagent package is importable
 _src = Path(__file__).resolve().parent.parent.parent.parent / "apps" / "api" / "src" / "salesagent"

@@ -21,11 +21,11 @@ from salesagent.core.tenancy import (
     set_tenant_context,
 )
 
-
 # -----------------------------------------------------------------
 # Fixture: per-test in-memory SQLite engine with tenant tables
 # -----------------------------------------------------------------
 from salesagent.core.tenant_isolation import install_tenant_isolation
+
 
 @pytest_asyncio.fixture
 async def engine() -> tuple[AsyncEngine, AsyncSession]:

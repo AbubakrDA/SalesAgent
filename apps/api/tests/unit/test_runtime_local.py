@@ -2,24 +2,19 @@
 
 from __future__ import annotations
 
-from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.ext.asyncio import async_sessionmaker
+import pytest_asyncio
 from sqlalchemy import String
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.pool import StaticPool
 
-import pytest
-import pytest_asyncio
-from typing import Any
-
-from salesagent.core.tenancy import Base, clear_tenant_context, set_tenant_context
 from salesagent.core.runtime import (
-    _SQLiteVectorStore,
-    _SQLiteRepository,
     _SQLiteCache,
     _SQLiteQueue,
+    _SQLiteRepository,
+    _SQLiteVectorStore,
 )
+from salesagent.core.tenancy import Base, clear_tenant_context, set_tenant_context
 from salesagent.core.tenant_isolation import (
     install_tenant_isolation,
     run_raw,
@@ -74,7 +69,7 @@ async def maker(engine):
 async def seed_documents(maker, tenant, docs):
     set_tenant_context(tenant)
     async with maker() as s:
-        for i, (cid, content) in enumerate(docs):
+        for _i, (cid, content) in enumerate(docs):
             d = Document(id=cid, content=content, tenant_id=tenant)
             s.add(d)
         await s.flush()

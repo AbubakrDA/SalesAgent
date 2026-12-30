@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Widget demo store</title></head>
+  <body>
+    <h1>Demo store page</h1>
+    <p>The chat bubble appears in the corner. Add <code>?lang=ar</code> for Arabic.</p>
+    <script type="module">
+      import { init } from "/src/embed.tsx";
+      init({ mock: true, lang: new URLSearchParams(location.search).get("lang") === "ar" ? "ar" : "en" });
+    </script>
+  </body>
+</html>

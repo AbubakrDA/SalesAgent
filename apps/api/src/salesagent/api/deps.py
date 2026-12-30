@@ -15,11 +15,19 @@ from typing import Any
 
 import jwt  # PyJWT
 from fastapi import HTTPException, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from salesagent.core.config import get_settings
+from salesagent.core.db import async_session_maker
 from salesagent.core.tenancy import clear_tenant_context, parse_tenant_id, set_tenant_context
 
 settings = get_settings()
+
+
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
+    """Yield a database session per request; the session closes after the request."""
+    async with async_session_maker() as session:
+        yield session
 
 
 def _decode_verified_token(request: Request) -> dict[str, Any] | None:

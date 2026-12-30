@@ -60,12 +60,11 @@ def install_tenant_isolation() -> None:
                 return
             params = state.parameters
             if isinstance(params, dict):
-                state.parameters = {**params, "tenant_id": tenant}
+                params["tenant_id"] = tenant
             elif isinstance(params, list):
-                state.parameters = [
-                    {**p, "tenant_id": tenant} if isinstance(p, dict) else p
-                    for p in params
-                ]
+                for p in params:
+                    if isinstance(p, dict):
+                        p["tenant_id"] = tenant
             else:
                 state.parameters = {"tenant_id": tenant}
             return

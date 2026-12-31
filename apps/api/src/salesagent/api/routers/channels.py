@@ -15,7 +15,6 @@ from salesagent.api.deps import get_db, tenant_context
 from salesagent.api.schemas import ChannelSettingResponse
 from salesagent.core.models import ChannelSetting
 
-
 router = APIRouter(prefix="/api/v1/channels", tags=["channels"])
 
 

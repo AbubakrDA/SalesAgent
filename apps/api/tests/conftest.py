@@ -3,6 +3,7 @@
 Provides asyncio mode and any shared test fixtures.
 Also ensures the salesagent package is importable.
 """
+
 from __future__ import annotations
 
 import os

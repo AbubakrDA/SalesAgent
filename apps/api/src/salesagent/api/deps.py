@@ -8,6 +8,7 @@ it uses the project ``SECRET_KEY`` with PyJWT HS256 and rejects alg=none,
 forged, expired, and invalid tokens.  When the auth service lands, swap
 this out for a real verifier that pulls signing keys from a secret manager.
 """
+
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator

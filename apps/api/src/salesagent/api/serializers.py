@@ -27,9 +27,7 @@ def product_to_response(product: Product) -> ProductResponse:
         ),
         currency=product.currency,
         imageUrl=product.image_url,
-        variants=[
-            ProductVariantResponse(id=v.id, label=v.label) for v in (product.variants or [])
-        ],
+        variants=[ProductVariantResponse(id=v.id, label=v.label) for v in (product.variants or [])],
         checkoutUrl=product.checkout_url,
     )
 
@@ -47,7 +45,9 @@ def message_to_response(message: ChatMessage) -> ChatMessageResponse:
 
 def conversation_to_response(conversation: Conversation) -> ConversationResponse:
     messages = [message_to_response(m) for m in (conversation.messages or [])]
-    last = max((m.created_at for m in (conversation.messages or [])), default=conversation.updated_at)
+    last = max(
+        (m.created_at for m in (conversation.messages or [])), default=conversation.updated_at
+    )
     return ConversationResponse(
         id=conversation.id,
         channel=conversation.channel,

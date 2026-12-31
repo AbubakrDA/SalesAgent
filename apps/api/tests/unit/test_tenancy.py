@@ -4,6 +4,7 @@ Tests tenant_id enforcement, context management, and UUID validation.
 
 Per AGENTS.md: tenant_id on every row, enforced in the data layer, tested.
 """
+
 from __future__ import annotations
 
 import pytest_asyncio
@@ -38,9 +39,7 @@ async def engine() -> tuple[AsyncEngine, AsyncSession]:
     )
     async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-    async_session = sessionmaker(
-        test_engine, class_=AsyncSession, expire_on_commit=False
-    )
+    async_session = sessionmaker(test_engine, class_=AsyncSession, expire_on_commit=False)
     yield test_engine, async_session
     await test_engine.dispose()
 
@@ -104,16 +103,16 @@ class TestTenantIsolationRawSQL:
         # Insert a row for tenant-B
         async with async_session() as conn:
             await conn.execute(
-                text(
-                    "INSERT INTO widget (tenant_id, name) VALUES (:tenant_id, :name)"
-                ),
+                text("INSERT INTO widget (tenant_id, name) VALUES (:tenant_id, :name)"),
                 {"tenant_id": "tenant-B", "name": "b-data"},
             )
             await conn.commit()
             # Verify the row was inserted
             async with async_session() as conn:
                 result = await conn.execute(
-                    text("SELECT COUNT(*) FROM widget WHERE tenant_id = :tenant_id AND name = :name"),
+                    text(
+                        "SELECT COUNT(*) FROM widget WHERE tenant_id = :tenant_id AND name = :name"
+                    ),
                     {"tenant_id": "tenant-B", "name": "b-data"},
                 )
                 count = result.scalar()
@@ -123,9 +122,7 @@ class TestTenantIsolationRawSQL:
         set_tenant_context("tenant-A")
         async with async_session() as conn:
             result = await conn.execute(
-                text(
-                    "SELECT name FROM widget WHERE name = :name AND tenant_id = :tenant_id"
-                ),
+                text("SELECT name FROM widget WHERE name = :name AND tenant_id = :tenant_id"),
                 {"name": "b-data", "tenant_id": "tenant-B"},
             )
             rows = result.fetchall()
@@ -136,9 +133,7 @@ class TestTenantIsolationRawSQL:
         set_tenant_context("tenant-B")
         async with async_session() as conn:
             result = await conn.execute(
-                text(
-                    "SELECT name FROM widget WHERE name = :name AND tenant_id = :tenant_id"
-                ),
+                text("SELECT name FROM widget WHERE name = :name AND tenant_id = :tenant_id"),
                 {"name": "b-data", "tenant_id": "tenant-B"},
             )
             rows = result.fetchall()
@@ -152,16 +147,16 @@ class TestTenantIsolationRawSQL:
         test_engine, async_session = engine
         async with async_session() as conn:
             await conn.execute(
-                text(
-                    "INSERT INTO widget (tenant_id, name) VALUES (:tenant_id, :name)"
-                ),
+                text("INSERT INTO widget (tenant_id, name) VALUES (:tenant_id, :name)"),
                 {"tenant_id": "tenant-B", "name": "b-data"},
             )
             await conn.commit()
             # Verify the row was inserted
             async with async_session() as conn:
                 result = await conn.execute(
-                    text("SELECT COUNT(*) FROM widget WHERE tenant_id = :tenant_id AND name = :name"),
+                    text(
+                        "SELECT COUNT(*) FROM widget WHERE tenant_id = :tenant_id AND name = :name"
+                    ),
                     {"tenant_id": "tenant-B", "name": "b-data"},
                 )
                 count = result.scalar()
@@ -171,9 +166,7 @@ class TestTenantIsolationRawSQL:
         set_tenant_context("tenant-B")
         async with async_session() as conn:
             result = await conn.execute(
-                text(
-                    "SELECT name FROM widget WHERE name = :name AND tenant_id = :tenant_id"
-                ),
+                text("SELECT name FROM widget WHERE name = :name AND tenant_id = :tenant_id"),
                 {"name": "b-data", "tenant_id": "tenant-B"},
             )
             rows = result.fetchall()
@@ -189,15 +182,11 @@ class TestTenantIsolationJoin:
         test_engine, async_session = engine
         async with async_session() as conn:
             await conn.execute(
-                text(
-                    "INSERT INTO widget (tenant_id, name) VALUES (:tenant_id, :name)"
-                ),
+                text("INSERT INTO widget (tenant_id, name) VALUES (:tenant_id, :name)"),
                 {"tenant_id": "tenant-A", "name": "a-data"},
             )
             await conn.execute(
-                text(
-                    "INSERT INTO widget (tenant_id, name) VALUES (:tenant_id, :name)"
-                ),
+                text("INSERT INTO widget (tenant_id, name) VALUES (:tenant_id, :name)"),
                 {"tenant_id": "tenant-B", "name": "b-data"},
             )
             await conn.commit()

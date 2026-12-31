@@ -4,6 +4,7 @@ import json
 
 def make_token(tenant_id: str | None) -> str:
     """Build an unsigned JWT-shaped token with a tenant_id claim (stub-compatible)."""
+
     def enc(d: dict | str) -> str:
         raw = json.dumps(d) if isinstance(d, dict) else d
         if isinstance(raw, str):

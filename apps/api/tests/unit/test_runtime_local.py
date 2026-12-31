@@ -50,6 +50,7 @@ async def engine():
         await conn.run_sync(Base.metadata.create_all)
         # Create FTS5 virtual table for vector store tests
         from sqlalchemy import text
+
         await conn.execute(
             text(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS fts_documents "
@@ -77,9 +78,10 @@ async def seed_documents(maker, tenant, docs):
         await s.commit()
         # Also insert into FTS table for vector store search
         for cid, content in docs:
-            await run_raw(s,
+            await run_raw(
+                s,
                 "INSERT INTO fts_documents (doc_id, content, tenant_id) VALUES (:doc_id, :content, :tenant_id)",
-                {"doc_id": cid, "content": content}
+                {"doc_id": cid, "content": content},
             )
         await s.commit()
 
@@ -94,7 +96,20 @@ async def clear_all(maker):
 
 # VectorStore tests
 async def test_vectorstore_insert_and_search_tenant_a(maker):
-    await seed_documents(maker, TENANT_A, [("d1", "Arabic text للبحث",), ("d2", "English search text",)])
+    await seed_documents(
+        maker,
+        TENANT_A,
+        [
+            (
+                "d1",
+                "Arabic text للبحث",
+            ),
+            (
+                "d2",
+                "English search text",
+            ),
+        ],
+    )
     set_tenant_context(TENANT_A)
     vs = _SQLiteVectorStore(maker)
     res = await vs.search("بحث", limit=2)
@@ -108,7 +123,16 @@ async def test_vectorstore_insert_and_search_tenant_a(maker):
 
 
 async def test_vectorstore_delete(maker):
-    await seed_documents(maker, TENANT_A, [("d1", "test content",)])
+    await seed_documents(
+        maker,
+        TENANT_A,
+        [
+            (
+                "d1",
+                "test content",
+            )
+        ],
+    )
     set_tenant_context(TENANT_A)
     vs = _SQLiteVectorStore(maker)
     await vs.delete("d1")
@@ -118,27 +142,58 @@ async def test_vectorstore_delete(maker):
 
 # Repository tests
 async def test_repository_get_set(maker):
-    await seed_documents(maker, TENANT_A, [("d1", "content",)])
+    await seed_documents(
+        maker,
+        TENANT_A,
+        [
+            (
+                "d1",
+                "content",
+            )
+        ],
+    )
     set_tenant_context(TENANT_A)
-    repo = _SQLiteRepository(maker)
+    repo = _SQLiteRepository(maker, table=Document)
     r = await repo.get(1)
     assert r is not None
     assert r["tenant_id"] == TENANT_A
 
 
 async def test_repository_get_by_tenant(maker):
-    await seed_documents(maker, TENANT_A, [("d1", "content",)])
+    await seed_documents(
+        maker,
+        TENANT_A,
+        [
+            (
+                "d1",
+                "content",
+            )
+        ],
+    )
     set_tenant_context(TENANT_A)
-    repo = _SQLiteRepository(maker)
+    repo = _SQLiteRepository(maker, table=Document)
     r = await repo.get_by(tenant_id=TENANT_A)
     assert r is not None
     assert r["tenant_id"] == TENANT_A
 
 
 async def test_repository_get_all(maker):
-    await seed_documents(maker, TENANT_A, [("d1", "content1",), ("d2", "content2",)])
+    await seed_documents(
+        maker,
+        TENANT_A,
+        [
+            (
+                "d1",
+                "content1",
+            ),
+            (
+                "d2",
+                "content2",
+            ),
+        ],
+    )
     set_tenant_context(TENANT_A)
-    repo = _SQLiteRepository(maker)
+    repo = _SQLiteRepository(maker, table=Document)
     rows = await repo.get_all()
     assert len(rows) >= 2
 
@@ -192,6 +247,7 @@ async def test_queue_size(maker):
 # Factory tests
 def test_get_runtime_local_mode():
     from salesagent.core.runtime import get_runtime
+
     rt = get_runtime()
     assert "repository" in rt
     assert "vector_store" in rt
@@ -206,6 +262,7 @@ def test_get_runtime_local_mode():
 def test_get_runtime_docker_mode():
     from salesagent.core.config import settings
     from salesagent.core.runtime import get_runtime
+
     original = settings.deploy_mode
     settings.deploy_mode = "docker"
     try:
@@ -218,6 +275,7 @@ def test_get_runtime_docker_mode():
 def test_get_runtime_cloud_mode():
     from salesagent.core.config import settings
     from salesagent.core.runtime import get_runtime
+
     original = settings.deploy_mode
     original_secret = settings.secret_key
     settings.deploy_mode = "cloud"
@@ -236,6 +294,7 @@ def test_invalid_deploy_mode_rejected():
     from pydantic import ValidationError
 
     from salesagent.core.config import Settings
+
     with pytest.raises(ValidationError):
         Settings(deploy_mode="invalid")
 

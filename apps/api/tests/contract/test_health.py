@@ -4,6 +4,7 @@ Tests that the health endpoint returns the expected shape and status.
 
 The HTTP 200 OK status code used as the success indicator.
 """
+
 from __future__ import annotations
 
 from fastapi.testclient import TestClient

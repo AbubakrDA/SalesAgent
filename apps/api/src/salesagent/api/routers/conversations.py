@@ -18,7 +18,6 @@ from salesagent.api.schemas import ConversationResponse
 from salesagent.api.serializers import conversation_to_response
 from salesagent.core.models import ChatMessage, Conversation, MessageProduct
 
-
 router = APIRouter(prefix="/api/v1/conversations", tags=["conversations"])
 
 

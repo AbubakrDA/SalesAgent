@@ -28,9 +28,7 @@ async def login(body: LoginRequest, session: AsyncSession = Depends(get_db)) -> 
     after login is scoped by the tenant_id carried inside the signed token.
     """
     stmt = (
-        select(User)
-        .where(User.email == body.email.lower())
-        .execution_options(tenant_unscoped=True)
+        select(User).where(User.email == body.email.lower()).execution_options(tenant_unscoped=True)
     )
     user: User | None = (await session.execute(stmt)).scalar_one_or_none()
     if user is None or not user.is_active or not verify_password(body.password, user.password_hash):

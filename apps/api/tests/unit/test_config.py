@@ -3,6 +3,7 @@
 These tests verify that the Settings class loads correctly from
 environment variables and provides sensible defaults.
 """
+
 from __future__ import annotations
 
 from uuid import UUID

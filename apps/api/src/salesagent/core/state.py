@@ -47,8 +47,12 @@ class ConversationState(BaseModel):
 
     tenant_id: UUID = Field(..., description="Tenant identifier for multi-tenant isolation")
     channel: Channel = Field(..., description="Communication channel")
-    message_id: str = Field(default_factory=lambda: str(uuid4()), description="Unique message identifier")
-    context: dict[str, Any] = Field(default_factory=dict, description="Arbitrary conversation context")
+    message_id: str = Field(
+        default_factory=lambda: str(uuid4()), description="Unique message identifier"
+    )
+    context: dict[str, Any] = Field(
+        default_factory=dict, description="Arbitrary conversation context"
+    )
     agent_state: AgentState = Field(default=AgentState.ROUTING, description="Current agent state")
     metadata: dict[str, Any] = Field(default_factory=dict, description="Additional metadata")
 

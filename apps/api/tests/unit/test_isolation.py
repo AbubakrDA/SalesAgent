@@ -166,8 +166,13 @@ async def test_raw_sql_update_delete_isolated(maker):
         await s.commit()
     set_tenant_context(TENANT_B)
     async with maker() as s:
-        names = [r[0] for r in await run_raw(s, "SELECT name FROM iso_widget WHERE tenant_id = :tenant_id")]
-        gadgets = (await run_raw(s, "SELECT count(*) FROM iso_gadget WHERE tenant_id = :tenant_id")).scalar()
+        names = [
+            r[0]
+            for r in await run_raw(s, "SELECT name FROM iso_widget WHERE tenant_id = :tenant_id")
+        ]
+        gadgets = (
+            await run_raw(s, "SELECT count(*) FROM iso_gadget WHERE tenant_id = :tenant_id")
+        ).scalar()
     assert names == ["b-widget"] and gadgets == 1
 
 
@@ -177,7 +182,9 @@ async def test_raw_sql_rejects_missing_placeholder_and_injection(maker):
         with pytest.raises(TenantSQLError):
             await run_raw(s, "SELECT * FROM iso_widget")
         with pytest.raises(TenantSQLError):
-            await run_raw(s, "SELECT * FROM iso_widget WHERE tenant_id = :tenant_id", {"tenant_id": TENANT_B})
+            await run_raw(
+                s, "SELECT * FROM iso_widget WHERE tenant_id = :tenant_id", {"tenant_id": TENANT_B}
+            )
         with pytest.raises(TenantSQLError):
             await run_raw(s, "SELECT 1 WHERE :tenant_id = :tenant_id; DROP TABLE iso_widget")
 

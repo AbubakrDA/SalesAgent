@@ -45,12 +45,20 @@ class _SQLiteRepository(Repository):
     No raw SQL, no f-string column names; filters only on whitelisted table columns.
     """
 
-    def __init__(self, session_factory: Any = None, db_path: str = "salesagent.db") -> None:
+    def __init__(
+        self, session_factory: Any = None, db_path: str = "salesagent.db", table: Any = None
+    ) -> None:
         self._session_factory = session_factory or async_session_maker
         self._db_path = db_path
+        self._table = table  # Optional explicit table to operate on
 
     def _tenant_table(self) -> Any:
-        """Return the first table in metadata that has a tenant_id column."""
+        """Return the first table in metadata that has a tenant_id column,
+        or the explicitly provided table if set (accepts ORM class or Table)."""
+        if self._table is not None:
+            if hasattr(self._table, "__table__"):
+                return self._table.__table__
+            return self._table
         for t in Base.metadata.sorted_tables:
             if "tenant_id" in t.columns:
                 return t
@@ -523,10 +531,7 @@ def get_runtime() -> dict[str, object]:
             raise RuntimeError(msg)
         # Refuse missing secrets — cloud requires non-default SECRET_KEY
         if settings.secret_key == "change-me-in-production" or not settings.secret_key:
-            msg = (
-                f"Cloud mode requires a non-default SECRET_KEY. "
-                f"Got: {settings.secret_key}"
-            )
+            msg = f"Cloud mode requires a non-default SECRET_KEY. Got: {settings.secret_key}"
             raise RuntimeError(msg)
         msg = (
             "Cloud mode is not yet implemented. "

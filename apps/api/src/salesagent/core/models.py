@@ -48,7 +48,9 @@ class ChannelSetting(Base):
     """Per-tenant channel enablement (web, whatsapp, instagram, messenger, email)."""
 
     __tablename__ = "channel_settings"
-    __table_args__ = (UniqueConstraint("tenant_id", "channel", name="uq_channel_settings_tenant_channel"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "channel", name="uq_channel_settings_tenant_channel"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     channel: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -63,7 +65,9 @@ class Conversation(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     channel: Mapped[str] = mapped_column(String(32), nullable=False)
     customer_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ai")  # ai|handoff|closed
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="ai"
+    )  # ai|handoff|closed
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_now
     )
@@ -125,9 +129,7 @@ class ProductVariant(Base):
     __tablename__ = "product_variants"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
-    product_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("products.id"), nullable=False
-    )
+    product_id: Mapped[str] = mapped_column(String(36), ForeignKey("products.id"), nullable=False)
     label: Mapped[str] = mapped_column(String(255), nullable=False)
 
     product: Mapped[Product] = relationship(back_populates="variants")
@@ -145,9 +147,7 @@ class MessageProduct(Base):
     message_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("chat_messages.id"), nullable=False
     )
-    product_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("products.id"), nullable=False
-    )
+    product_id: Mapped[str] = mapped_column(String(36), ForeignKey("products.id"), nullable=False)
 
     message: Mapped[ChatMessage] = relationship(back_populates="product_links")
     product: Mapped[Product] = relationship()

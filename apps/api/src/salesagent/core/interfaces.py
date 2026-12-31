@@ -20,6 +20,7 @@ ID = TypeVar("ID")  # Identity type
 
 class DomainEvent(BaseModel):
     """Base domain event for event sourcing/queue."""
+
     id: str
     occurred_at: str
     type: str

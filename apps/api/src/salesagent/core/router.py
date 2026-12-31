@@ -53,20 +53,49 @@ class RuleBasedRouter:
     """
 
     _sales_patterns = (
-        "buy", "price", "product", "catalog", "cart", "checkout",
-        "purchase", "cost", "egp", "usd", "variant", "in stock",
+        "buy",
+        "price",
+        "product",
+        "catalog",
+        "cart",
+        "checkout",
+        "purchase",
+        "cost",
+        "egp",
+        "usd",
+        "variant",
+        "in stock",
     )
     _support_patterns = (
-        "help", "refund", "return", "problem", "issue", "broken",
-        "kb", "knowledge", "policy", "faq", "support",
+        "help",
+        "refund",
+        "return",
+        "problem",
+        "issue",
+        "broken",
+        "kb",
+        "knowledge",
+        "policy",
+        "faq",
+        "support",
     )
     _order_patterns = (
-        "order status", "track", "tracking", "delivery", "my order",
-        "order number", "where is my order",
+        "order status",
+        "track",
+        "tracking",
+        "delivery",
+        "my order",
+        "order number",
+        "where is my order",
     )
     _handoff_patterns = (
-        "human", "talk to person", "real person", "escalate",
-        "handoff", "agent", "representative",
+        "human",
+        "talk to person",
+        "real person",
+        "escalate",
+        "handoff",
+        "agent",
+        "representative",
     )
 
     def route(self, state: ConversationState, message: str) -> RouterResult:
@@ -75,11 +104,15 @@ class RuleBasedRouter:
 
         # Check handoff first (highest priority - user wants human)
         if any(p in text for p in self._handoff_patterns):
-            return RouterResult(AgentType.HANDOFF, confidence=0.9, reason="handoff keyword detected")
+            return RouterResult(
+                AgentType.HANDOFF, confidence=0.9, reason="handoff keyword detected"
+            )
 
         # Check support-related
         if any(p in text for p in self._support_patterns):
-            return RouterResult(AgentType.SUPPORT, confidence=0.8, reason="support keyword detected")
+            return RouterResult(
+                AgentType.SUPPORT, confidence=0.8, reason="support keyword detected"
+            )
 
         # Check order-related
         if any(p in text for p in self._order_patterns):

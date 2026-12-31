@@ -7,9 +7,7 @@ names directly into the JSON responses.
 
 from __future__ import annotations
 
-from typing import Any, Optional
-
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class TokenResponse(BaseModel):
@@ -30,9 +28,9 @@ class ProductResponse(BaseModel):
     id: str
     name: str
     price: float
-    compareAtPrice: Optional[float] = None
+    compareAtPrice: float | None = None
     currency: str
-    imageUrl: Optional[str] = None
+    imageUrl: str | None = None
     variants: list[ProductVariantResponse] = []
     checkoutUrl: str
 

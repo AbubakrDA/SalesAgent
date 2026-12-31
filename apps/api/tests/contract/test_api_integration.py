@@ -15,7 +15,6 @@ from salesagent.core.db import Base
 from salesagent.core.models import ChatMessage, Conversation, FunnelEvent, User
 from salesagent.core.security import hash_password
 from salesagent.core.tenancy import clear_tenant_context, set_tenant_context
-
 from salesagent.main import app
 
 TENANT_A = "11111111-1111-1111-1111-111111111111"
@@ -44,6 +43,7 @@ def _override_get_db(factory: async_sessionmaker[AsyncSession]):
     async def override() -> AsyncIterator[AsyncSession]:
         async with factory() as session:
             yield session
+
     return override
 
 
@@ -63,7 +63,9 @@ async def seed_user(factory, tenant_id: str, email: str, password: str = "devpas
     set_tenant_context(tenant_id)
     try:
         async with factory() as s:
-            u = User(email=email.lower(), password_hash=hash_password(password), display_name="Test User")
+            u = User(
+                email=email.lower(), password_hash=hash_password(password), display_name="Test User"
+            )
             s.add(u)
             await s.commit()
             return u
@@ -82,7 +84,9 @@ async def seed_conversation(
     set_tenant_context(tenant_id)
     try:
         async with factory() as s:
-            conv = Conversation(tenant_id=tenant_id, channel=channel, customer_name=name, status=status)
+            conv = Conversation(
+                tenant_id=tenant_id, channel=channel, customer_name=name, status=status
+            )
             s.add(conv)
             await s.flush()
             for role, text in messages or []:
@@ -124,11 +128,15 @@ class TestAuth:
 
     async def test_login_invalid_password(self, client, factory):
         await seed_user(factory, TENANT_A, "dev@example.com")
-        resp = client.post("/api/v1/auth/login", json={"email": "dev@example.com", "password": "wrong"})
+        resp = client.post(
+            "/api/v1/auth/login", json={"email": "dev@example.com", "password": "wrong"}
+        )
         assert resp.status_code == 401
 
     async def test_login_unknown_user(self, client):
-        resp = client.post("/api/v1/auth/login", json={"email": "nope@example.com", "password": "x"})
+        resp = client.post(
+            "/api/v1/auth/login", json={"email": "nope@example.com", "password": "x"}
+        )
         assert resp.status_code == 401
 
 
@@ -142,7 +150,13 @@ class TestConversations:
 
     async def test_list_returns_own_conversations(self, client, factory):
         token = await login_as(client, factory, TENANT_A, "a@example.com")
-        await seed_conversation(factory, TENANT_A, "whatsapp", "Cliente A", messages=[("customer", "hola"), ("agent", "hi")])
+        await seed_conversation(
+            factory,
+            TENANT_A,
+            "whatsapp",
+            "Cliente A",
+            messages=[("customer", "hola"), ("agent", "hi")],
+        )
         await seed_conversation(factory, TENANT_A, "web", "Cliente B")
         await seed_conversation(factory, TENANT_B, "whatsapp", "Cliente C")
 
@@ -223,13 +237,40 @@ class TestFunnel:
             set_tenant_context(TENANT_A)
             try:
                 async with factory() as s:
-                    conv = Conversation(tenant_id=TENANT_A, channel="web", customer_name="F", status="ai")
+                    conv = Conversation(
+                        tenant_id=TENANT_A, channel="web", customer_name="F", status="ai"
+                    )
                     s.add(conv)
                     await s.flush()
-                    s.add(ChatMessage(tenant_id=TENANT_A, conversation_id=conv.id, role="agent", text="hi"))
-                    s.add(FunnelEvent(tenant_id=TENANT_A, conversation_id=conv.id, event_type="click", payload={}))
-                    s.add(FunnelEvent(tenant_id=TENANT_A, conversation_id=conv.id, event_type="order", payload={"revenue_cents": 12345}))
-                    s.add(FunnelEvent(tenant_id=TENANT_A, conversation_id=conv.id, event_type="order", payload={"revenue_cents": 1000}))
+                    s.add(
+                        ChatMessage(
+                            tenant_id=TENANT_A, conversation_id=conv.id, role="agent", text="hi"
+                        )
+                    )
+                    s.add(
+                        FunnelEvent(
+                            tenant_id=TENANT_A,
+                            conversation_id=conv.id,
+                            event_type="click",
+                            payload={},
+                        )
+                    )
+                    s.add(
+                        FunnelEvent(
+                            tenant_id=TENANT_A,
+                            conversation_id=conv.id,
+                            event_type="order",
+                            payload={"revenue_cents": 12345},
+                        )
+                    )
+                    s.add(
+                        FunnelEvent(
+                            tenant_id=TENANT_A,
+                            conversation_id=conv.id,
+                            event_type="order",
+                            payload={"revenue_cents": 1000},
+                        )
+                    )
                     await s.commit()
             finally:
                 clear_tenant_context()

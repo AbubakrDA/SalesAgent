@@ -52,6 +52,7 @@ app.include_router(analytics_router, prefix="", tags=["analytics"])
 
 
 if settings.app_debug:
+
     @app.get("/debug/settings", tags=["debug"])
     async def debug_settings() -> dict[str, str]:
         """Return non-sensitive settings for debugging."""

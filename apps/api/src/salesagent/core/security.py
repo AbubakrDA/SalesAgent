@@ -58,7 +58,9 @@ def create_access_token(
     """Create a signed HS256 JWT carrying the tenant_id and user id claims."""
     settings = get_settings()
     now = datetime.now(UTC)
-    minutes = expires_minutes if expires_minutes is not None else settings.access_token_expire_minutes
+    minutes = (
+        expires_minutes if expires_minutes is not None else settings.access_token_expire_minutes
+    )
     payload = {
         "sub": user_id,
         "tenant_id": tenant_id,

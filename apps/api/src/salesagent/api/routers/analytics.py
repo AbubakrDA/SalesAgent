@@ -6,14 +6,13 @@ Returns the revenue funnel metrics (chats → saw products → clicked → order
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from salesagent.api.deps import get_db, tenant_context
 from salesagent.api.schemas import FunnelStatsResponse
 from salesagent.core.models import ChatMessage, Conversation, FunnelEvent
-
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["analytics"])
 
@@ -32,16 +31,15 @@ async def get_funnel_stats(
     orders      = number of FunnelEvent rows with event_type 'order'
     revenue     = sum of payload revenue_cents over order events (major units)
     """
-    conv_stmt = (
-        select(Conversation)
-        .options(selectinload(Conversation.messages).selectinload(ChatMessage.product_links))
+    conv_stmt = select(Conversation).options(
+        selectinload(Conversation.messages).selectinload(ChatMessage.product_links)
     )
     convs = (await session.execute(conv_stmt)).scalars().all()
     chats = len(convs)
 
     saw_conversations = set()
     for c in convs:
-        for m in (c.messages or []):
+        for m in c.messages or []:
             if m.product_links:
                 saw_conversations.add(c.id)
     saw_products = len(saw_conversations)

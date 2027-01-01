@@ -1,0 +1,4 @@
+Fixes M1 tenant isolation hole and funnel aggregation:
+- tenant_isolation.py: removed early return for plain text() queries so they go through normal tenant filter; run_raw() now passes execution_options={"audit_raw": True} to mark raw statements.
+- analytics.py: funnel revenue sums only events with event_type == "order"; drops full iteration loop.
+- uv.lock regenerated via `uv lock` to include email-validator v2.4.0.

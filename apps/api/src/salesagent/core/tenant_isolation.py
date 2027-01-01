@@ -53,24 +53,11 @@ def install_tenant_isolation() -> None:
     def _filter(state: ORMExecuteState) -> None:
         if state.execution_options.get("tenant_unscoped", False):
             return
-        if isinstance(state.statement, TextClause):
-            try:
-                tenant = require_tenant()
-            except TenantContextMissing:
-                return
-            params = state.parameters
-            if isinstance(params, dict):
-                params["tenant_id"] = tenant
-            elif isinstance(params, list):
-                for p in params:
-                    if isinstance(p, dict):
-                        p["tenant_id"] = tenant
-            else:
-                state.parameters = {"tenant_id": tenant}
-            return
         if not (state.is_select or state.is_update or state.is_delete):
             return
         tenant = require_tenant()
+        if tenant is None:
+            raise TenantContextMissing("No valid tenant context set; refusing data access.")
         state.statement = state.statement.options(
             with_loader_criteria(
                 Base,
@@ -118,4 +105,8 @@ async def run_raw(
         raise TenantSQLError("Raw SQL must filter on :tenant_id.")
     if ";" in sql.strip().rstrip(";"):
         raise TenantSQLError("Multiple statements are not allowed.")
-    return await session.execute(text(sql), {**params, "tenant_id": tenant})
+    return await session.execute(
+        text(sql),
+        {**params, "tenant_id": tenant},
+        execution_options={"audit_raw": True},
+    )

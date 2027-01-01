@@ -47,7 +47,10 @@ async def get_funnel_stats(
     events = (await session.execute(select(FunnelEvent))).scalars().all()
     clicks = sum(1 for e in events if e.event_type == "click")
     orders = sum(1 for e in events if e.event_type == "order")
-    revenue_cents = sum(int((e.payload or {}).get("revenue_cents", 0) or 0) for e in events)
+    revenue_cents = sum(
+        int((e.payload or {}).get("revenue_cents", 0) or 0)
+        for e in events if e.event_type == "order"
+    )
 
     return FunnelStatsResponse(
         chats=chats,
